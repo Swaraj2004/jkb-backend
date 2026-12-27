@@ -12,7 +12,12 @@ import {
   authMiddleware,
   authorizeRoles,
 } from '../middlewares/authMiddleware';
-import { STUDENT_ROLE, STATUS_CODES, ADMIN_ROLE } from '../utils/consts';
+import {
+  ADMIN_ROLE,
+  ERROR_CODES,
+  STATUS_CODES,
+  STUDENT_ROLE,
+} from '../utils/consts';
 import { errorJson } from '../utils/common_funcs';
 
 const router = express.Router();
@@ -110,8 +115,13 @@ router.get(
     const year = req.query.year as string;
     if (req.user!.role_name == STUDENT_ROLE && userId != req.user!.user_id) {
       res
-        .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson("Can't see other Students Payments", null));
+        .status(STATUS_CODES.FORBIDDEN_REQUEST)
+        .json(
+          errorJson(
+            'Forbidden: Students can only view their own payments',
+            ERROR_CODES.FORBIDDEN
+          )
+        );
       return;
     }
     return getStudentPayments(req, res, userId, year);
@@ -212,9 +222,23 @@ router.get(
   authMiddleware,
   authorizeRoles([ADMIN_ROLE, STUDENT_ROLE]),
   async (req: AuthenticatedRequest, res: Response): Promise<void> => {
-    // TODO: here other student can see any student details fix this
-    const studentId = req.query.student_id as string;
+    const requestedStudentId = req.query.student_id as string | undefined;
+    const studentId =
+      req.user!.role_name === STUDENT_ROLE
+        ? req.user!.user_id
+        : requestedStudentId;
     const year = req.query.year as string;
+    if (!studentId) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'student_id is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
+      return;
+    }
     return getStudentPayments(req, res, studentId, year);
   }
 );

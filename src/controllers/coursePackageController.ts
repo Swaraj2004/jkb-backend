@@ -1,8 +1,9 @@
 import { Request, Response } from 'express';
 import { errorJson, successJson } from '../utils/common_funcs';
 import { prismaClient } from '../utils/database';
-import { PROFESSOR_ROLE, STATUS_CODES } from '../utils/consts';
+import { ERROR_CODES, PROFESSOR_ROLE, STATUS_CODES } from '../utils/consts';
 import { PackageRequestBody } from '../models/package_req_body';
+import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 
 // TODO: fix this as the total_fees and student_fees is not updated also sync in payments
 export async function updateCoursePackage(
@@ -13,10 +14,20 @@ export async function updateCoursePackage(
     const { id, ...rest } = req.body;
     const subjectReqBody: PackageRequestBody = rest;
 
-    if (!id) {
+    if (
+      !id ||
+      !subjectReqBody.package_name ||
+      subjectReqBody.package_fees === undefined ||
+      !Array.isArray(subjectReqBody.subjects)
+    ) {
       res
-        .status(STATUS_CODES.UPDATE_SUCCESS)
-        .json(errorJson('Course package id is required', null));
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'id, package_name, package_fees, and subjects are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
     const updatedPackage = await prismaClient.package.update({
@@ -45,9 +56,25 @@ export async function updateCoursePackage(
       .status(STATUS_CODES.UPDATE_SUCCESS)
       .json(successJson('CoursePackage Updated Successfully!', 1));
   } catch (error: any) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(
+          errorJson('Course package not found', ERROR_CODES.PACKAGE_NOT_FOUND)
+        );
+      return;
+    }
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(
+        errorJson(
+          'Failed to update course package',
+          ERROR_CODES.PACKAGE_UPDATE_FAILED
+        )
+      );
   }
 }
 
@@ -64,9 +91,25 @@ export async function deleteCoursePackage(
       .status(STATUS_CODES.DELETE_SUCCESS)
       .send(successJson('CoursePackage deleted Successfully!', 1));
   } catch (error: any) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(
+          errorJson('Course package not found', ERROR_CODES.PACKAGE_NOT_FOUND)
+        );
+      return;
+    }
     res
       .status(STATUS_CODES.DELETE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(
+        errorJson(
+          'Failed to delete course package',
+          ERROR_CODES.PACKAGE_DELETE_FAILED
+        )
+      );
   }
 }
 
@@ -76,6 +119,21 @@ export async function createCoursePackage(
 ): Promise<void> {
   try {
     const createRecord: PackageRequestBody = req.body;
+    if (
+      !createRecord?.package_name ||
+      createRecord.package_fees === undefined ||
+      !Array.isArray(createRecord.subjects)
+    ) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'package_name, package_fees, and subjects are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
+      return;
+    }
     const newPackage = await prismaClient.package.create({
       data: {
         package_name: createRecord.package_name,
@@ -86,7 +144,12 @@ export async function createCoursePackage(
     if (!newPackage) {
       res
         .status(STATUS_CODES.CREATE_FAILURE)
-        .json(errorJson('Failed to Create Package', null));
+        .json(
+          errorJson(
+            'Failed to create course package',
+            ERROR_CODES.PACKAGE_CREATE_FAILED
+          )
+        );
       return;
     }
 
@@ -105,7 +168,12 @@ export async function createCoursePackage(
   } catch (error: any) {
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Server Error', null));
+      .json(
+        errorJson(
+          'Failed to create course package',
+          ERROR_CODES.PACKAGE_CREATE_FAILED
+        )
+      );
   }
 }
 
@@ -130,7 +198,7 @@ export async function getStudentPackages(
     if (!student) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Student not found!', null));
+        .json(errorJson('Student not found!', ERROR_CODES.STUDENT_NOT_FOUND));
       return;
     }
 
@@ -144,8 +212,13 @@ export async function getStudentPackages(
       .json(successJson('Record fetched successfully', validPackages));
   } catch (error: any) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Server Error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch student packages',
+          ERROR_CODES.PACKAGE_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -158,7 +231,12 @@ export async function getSubjectPackageUsers(
     if (!subject_package_id) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('subject_package_id is required', null));
+        .json(
+          errorJson(
+            'subject_package_id is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -189,8 +267,12 @@ export async function getSubjectPackageUsers(
 
     const numericYear = year ? parseInt(year as string) : undefined;
 
-    if (numericYear && isNaN(numericYear)) {
-      res.status(STATUS_CODES.BAD_REQUEST).json(errorJson('year is NaN', null));
+    if (year && isNaN(numericYear!)) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson('year must be a valid number', ERROR_CODES.INVALID_YEAR)
+        );
       return;
     }
 
@@ -240,8 +322,13 @@ export async function getSubjectPackageUsers(
       .json(successJson('Record fetched successfully', users));
   } catch (error: any) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Server Error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch users for this course package',
+          ERROR_CODES.PACKAGE_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -266,8 +353,13 @@ export async function getAllCoursePackages(
       );
   } catch (error: any) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Server error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch course packages',
+          ERROR_CODES.PACKAGE_FETCH_FAILED
+        )
+      );
   }
 }
 export async function getAllCoursePackagesIdName(
@@ -285,8 +377,13 @@ export async function getAllCoursePackagesIdName(
       );
   } catch (error: any) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Server error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch course packages',
+          ERROR_CODES.PACKAGE_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -303,7 +400,9 @@ export async function getCoursePackageById(
     if (!coursePackage) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Course package not found', null));
+        .json(
+          errorJson('Course package not found', ERROR_CODES.PACKAGE_NOT_FOUND)
+        );
       return;
     }
     res
@@ -311,8 +410,13 @@ export async function getCoursePackageById(
       .json(successJson('Course Package Fetched Successfully!', coursePackage));
   } catch (error: any) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Server error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch course package',
+          ERROR_CODES.PACKAGE_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -345,7 +449,9 @@ export async function getProfessors(
     if (!professors) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Professors not found', null));
+        .json(
+          errorJson('Professors not found', ERROR_CODES.PROFESSOR_NOT_FOUND)
+        );
       return;
     }
     res
@@ -353,8 +459,13 @@ export async function getProfessors(
       .json(successJson('Professors Fetched Successfully!', professors));
   } catch (error: any) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Server error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch professors',
+          ERROR_CODES.PROFESSOR_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -367,8 +478,10 @@ export async function getBatches(req: Request, res: Response): Promise<void> {
       .json(successJson('Batches Fetched Successfully!', batches));
   } catch (error: any) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Server error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson('Failed to fetch batches', ERROR_CODES.BATCH_FETCH_FAILED)
+      );
   }
 }
 
@@ -457,7 +570,9 @@ export async function getBatchDetails(
     ]);
 
     if (!batches) {
-      res.status(404).json(errorJson('Batch not found', null));
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Batch not found', ERROR_CODES.BATCH_NOT_FOUND));
       return;
     }
 
@@ -488,7 +603,12 @@ export async function getBatchDetails(
     console.log(error);
 
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Server error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch batch details',
+          ERROR_CODES.BATCH_FETCH_FAILED
+        )
+      );
   }
 }

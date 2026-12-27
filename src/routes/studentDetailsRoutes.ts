@@ -11,8 +11,13 @@ import {
   authMiddleware,
   authorizeRoles,
 } from '../middlewares/authMiddleware';
-import { ADMIN_ROLE, PROFESSOR_ROLE, STUDENT_ROLE } from '../utils/consts';
-import { STATUS_CODES } from '../utils/consts';
+import {
+  ADMIN_ROLE,
+  ERROR_CODES,
+  PROFESSOR_ROLE,
+  STATUS_CODES,
+  STUDENT_ROLE,
+} from '../utils/consts';
 import { errorJson } from '../utils/common_funcs';
 
 const router = express.Router();
@@ -52,8 +57,13 @@ router.get(
       studentId !== req.user!.user_id
     ) {
       res
-        .status(STATUS_CODES.UNAUTHORIZED)
-        .json(errorJson('Cannot see Other student Student Detail', null));
+        .status(STATUS_CODES.FORBIDDEN_REQUEST)
+        .json(
+          errorJson(
+            'Forbidden: Students can only view their own student details',
+            ERROR_CODES.FORBIDDEN
+          )
+        );
       return;
     }
     return getStudentDetailById(req, res, studentId);
@@ -126,7 +136,7 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
 router.delete(
   '/:student_id',
   authMiddleware,
-  authorizeRoles(),
+  authorizeRoles([ADMIN_ROLE]),
   async (req: Request, res: Response): Promise<void> => {
     return deleteStudentDetails(req, res);
   }
@@ -158,9 +168,12 @@ router.put(
       req.user!.user_id !== req.body.student_id
     ) {
       res
-        .status(STATUS_CODES.UNAUTHORIZED)
+        .status(STATUS_CODES.FORBIDDEN_REQUEST)
         .json(
-          errorJson('Current User cannot edit other users Student-Detail', null)
+          errorJson(
+            'Forbidden: Students can only edit their own student details',
+            ERROR_CODES.FORBIDDEN
+          )
         );
       return;
     }

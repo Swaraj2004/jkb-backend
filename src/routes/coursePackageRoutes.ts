@@ -19,10 +19,13 @@ import {
 } from '../middlewares/authMiddleware';
 import {
   ADMIN_ROLE,
+  ERROR_CODES,
   GET_ALTERNATIVE,
   PROFESSOR_ROLE,
+  STATUS_CODES,
   STUDENT_ROLE,
 } from '../utils/consts';
+import { errorJson } from '../utils/common_funcs';
 
 const router = express.Router();
 
@@ -147,7 +150,22 @@ router.get(
     //     res.status(403).json(errorJson("Unauthorized", null));
     //     return;
     // }
-    return getStudentPackages(req, res, req.params.student_id);
+    const studentId = req.params.student_id;
+    if (
+      req.user?.role_name === STUDENT_ROLE &&
+      req.user.user_id !== studentId
+    ) {
+      res
+        .status(STATUS_CODES.FORBIDDEN_REQUEST)
+        .json(
+          errorJson(
+            'Forbidden: Students can only view their own packages',
+            ERROR_CODES.FORBIDDEN
+          )
+        );
+      return;
+    }
+    return getStudentPackages(req, res, studentId);
   }
 );
 

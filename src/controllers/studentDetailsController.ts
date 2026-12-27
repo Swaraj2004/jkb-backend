@@ -1,10 +1,13 @@
 import { PrismaClient, StudentDetail } from '@prisma/client';
-import { Decimal } from '@prisma/client/runtime/library';
+import {
+  Decimal,
+  PrismaClientKnownRequestError,
+} from '@prisma/client/runtime/library';
 import { Request, Response } from 'express';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { StudentDetailReqBodyModel } from '../models/student_detail_req_body';
 import { errorJson, successJson } from '../utils/common_funcs';
-import { STATUS_CODES, STUDENT_ROLE } from '../utils/consts';
+import { ERROR_CODES, STATUS_CODES, STUDENT_ROLE } from '../utils/consts';
 import { prismaClient } from '../utils/database';
 
 export async function getTotalAmout(
@@ -56,6 +59,17 @@ export async function createStudentDetails(
   const body: StudentDetailReqBodyModel = req.body;
 
   try {
+    if (!body?.student_id) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'student_id is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
+      return;
+    }
     const packageIds = Array.isArray(body.packages) ? body.packages : [];
     const subjectIds = Array.isArray(body.subjects) ? body.subjects : [];
 
@@ -150,9 +164,42 @@ export async function createStudentDetails(
       .status(STATUS_CODES.CREATE_SUCCESS)
       .json(successJson('Record Inserted Successfully', newStudentDetail.id));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      res
+        .status(STATUS_CODES.CONFLICT)
+        .json(
+          errorJson(
+            'Student details already exist for this student_id',
+            ERROR_CODES.STUDENT_ALREADY_EXISTS
+          )
+        );
+      return;
+    }
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2003'
+    ) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'Invalid student_id, branch_id, package_id, or subject_id provided',
+            ERROR_CODES.INVALID_FOREIGN_KEY
+          )
+        );
+      return;
+    }
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Error creating student record', null));
+      .json(
+        errorJson(
+          'Failed to create student record',
+          ERROR_CODES.STUDENT_CREATE_FAILED
+        )
+      );
   }
 }
 
@@ -170,8 +217,13 @@ export async function editStudentDetails(
     student_fees > 0
   ) {
     res
-      .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson("Student can't edit student_fees!", null));
+      .status(STATUS_CODES.FORBIDDEN_REQUEST)
+      .json(
+        errorJson(
+          'Forbidden: Students cannot edit student_fees',
+          ERROR_CODES.STUDENT_FEE_EDIT_FORBIDDEN
+        )
+      );
     return;
   }
 
@@ -207,8 +259,10 @@ export async function editStudentDetails(
 
     if (!studentDetails) {
       res
-        .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Student Detail does not exist!', null));
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(
+          errorJson('Student detail not found', ERROR_CODES.STUDENT_NOT_FOUND)
+        );
       return;
     }
 
@@ -308,7 +362,12 @@ export async function editStudentDetails(
       if (!updatedStudent) {
         res
           .status(STATUS_CODES.UPDATE_FAILURE)
-          .json(errorJson('Failed to update user', null));
+          .json(
+            errorJson(
+              'Failed to update student record',
+              ERROR_CODES.STUDENT_UPDATE_FAILED
+            )
+          );
         return;
       }
 
@@ -391,7 +450,12 @@ export async function editStudentDetails(
   } catch (error) {
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Error updating student record', null));
+      .json(
+        errorJson(
+          'Failed to update student record',
+          ERROR_CODES.STUDENT_UPDATE_FAILED
+        )
+      );
   }
 }
 
@@ -410,9 +474,25 @@ export async function deleteStudentDetails(
       .status(STATUS_CODES.DELETE_SUCCESS)
       .json(successJson('Record Deleted Successfully', deletedStudent.id));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(
+          errorJson('Student record not found', ERROR_CODES.STUDENT_NOT_FOUND)
+        );
+      return;
+    }
     res
       .status(STATUS_CODES.DELETE_FAILURE)
-      .json(errorJson('Error deleting student record', null));
+      .json(
+        errorJson(
+          'Failed to delete student record',
+          ERROR_CODES.STUDENT_DELETE_FAILED
+        )
+      );
   }
 }
 
@@ -425,12 +505,17 @@ export async function getAllStudentDetails(
     const studentDetails: StudentDetail[] =
       await prismaClient.studentDetail.findMany();
     res
-      .status(STATUS_CODES.CREATE_SUCCESS)
+      .status(STATUS_CODES.SELECT_SUCCESS)
       .json(successJson('Records fetched successfully', studentDetails));
   } catch (error) {
     res
-      .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Error fetching student records', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch student records',
+          ERROR_CODES.STUDENT_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -447,7 +532,9 @@ export async function getStudentDetailById(
     if (!studentDetail) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Student record not found', null));
+        .json(
+          errorJson('Student record not found', ERROR_CODES.STUDENT_NOT_FOUND)
+        );
       return;
     }
     res
@@ -455,7 +542,12 @@ export async function getStudentDetailById(
       .json(successJson('Record fetched successfully', studentDetail));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Error fetching student record', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch student record',
+          ERROR_CODES.STUDENT_FETCH_FAILED
+        )
+      );
   }
 }

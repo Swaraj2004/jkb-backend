@@ -4,7 +4,7 @@ import { prismaClient } from '../utils/database';
 import { Decimal } from '@prisma/client/runtime/library';
 import { PaymentBody } from '../models/paymet_req_body';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
-import { STATUS_CODES } from '../utils/consts';
+import { ERROR_CODES, STATUS_CODES } from '../utils/consts';
 
 export async function getPaymentById(
   req: Request,
@@ -30,13 +30,22 @@ export async function getPaymentById(
       },
     });
 
+    if (!payment) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Payment not found', ERROR_CODES.PAYMENT_NOT_FOUND));
+      return;
+    }
+
     res
       .status(STATUS_CODES.SELECT_SUCCESS)
       .json(successJson('Payment fetched successfully', payment));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal server error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson('Failed to fetch payment', ERROR_CODES.PAYMENT_FETCH_FAILED)
+      );
   }
 }
 
@@ -49,7 +58,12 @@ export async function getAllPayments(
   if (!start_date || !end_date) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Start date and end date are required', null));
+      .json(
+        errorJson(
+          'Start date and end date are required',
+          ERROR_CODES.MISSING_REQUIRED_FIELDS
+        )
+      );
     return;
   }
   const startDate = new Date(`${start_date}T00:00:00.000Z`);
@@ -58,7 +72,18 @@ export async function getAllPayments(
   if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Invalid date format', null));
+      .json(errorJson('Invalid date format', ERROR_CODES.INVALID_DATE_FORMAT));
+    return;
+  }
+  if (startDate > endDate) {
+    res
+      .status(STATUS_CODES.BAD_REQUEST)
+      .json(
+        errorJson(
+          'start_date must be before or equal to end_date',
+          ERROR_CODES.INVALID_DATE_FORMAT
+        )
+      );
     return;
   }
 
@@ -91,8 +116,10 @@ export async function getAllPayments(
       .json(successJson('Payments fetched successfully', payments));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal server error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson('Failed to fetch payments', ERROR_CODES.PAYMENT_FETCH_FAILED)
+      );
   }
 }
 
@@ -105,19 +132,48 @@ export async function getStudentPayments(
   if (!userId || userId.trim().length === 0 || !year) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Student Id & year required Required', null));
+      .json(
+        errorJson(
+          'student_id and year are required',
+          ERROR_CODES.MISSING_REQUIRED_FIELDS
+        )
+      );
     return;
   }
   try {
     const numYear = parseInt(year);
     if (isNaN(numYear)) {
-      res.status(STATUS_CODES.BAD_REQUEST).json(errorJson('year is NaN', null));
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson('year must be a valid number', ERROR_CODES.INVALID_YEAR)
+        );
       return;
     }
+    let studentDetailId = userId;
+    const directFee = await prismaClient.fee.findUnique({
+      where: {
+        year_student_id: {
+          student_id: studentDetailId,
+          year: numYear,
+        },
+      },
+    });
+
+    if (!directFee) {
+      const studentDetail = await prismaClient.studentDetail.findUnique({
+        where: { user_id: userId },
+        select: { id: true },
+      });
+      if (studentDetail) {
+        studentDetailId = studentDetail.id;
+      }
+    }
+
     const fee = await prismaClient.fee.findUnique({
       where: {
         year_student_id: {
-          student_id: userId,
+          student_id: studentDetailId,
           year: numYear,
         },
       },
@@ -170,14 +226,26 @@ export async function getStudentPayments(
       },
     });
 
+    if (!fee) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Fee not found', ERROR_CODES.FEE_NOT_FOUND));
+      return;
+    }
+
     res
       .status(STATUS_CODES.SELECT_SUCCESS)
       .json(successJson('Payment fetched successfully', fee));
   } catch (error) {
     // console.error(error);
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal server error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch student payments',
+          ERROR_CODES.PAYMENT_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -196,7 +264,12 @@ export async function createPayment(
     ) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('user_id, student_id, amount and year required', null));
+        .json(
+          errorJson(
+            'user_id, student_id, amount, and year are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -219,11 +292,11 @@ export async function createPayment(
     // NOTE: the fee is created in the endpoint: /api/v3/admin/subject-package
     if (!fee) {
       res
-        .status(STATUS_CODES.CREATE_FAILURE)
+        .status(STATUS_CODES.SELECT_FAILURE)
         .json(
           errorJson(
-            'first select student Package or Subjects for the year and student_id selected.',
-            null
+            'No fee record found for the given student_id and year. Please assign subjects or packages first',
+            ERROR_CODES.FEE_NOT_FOUND
           )
         );
       return;
@@ -238,11 +311,11 @@ export async function createPayment(
     if (currentAmount.plus(feesPaid).greaterThan(fee.student_fees)) {
       // NOTE: in future instead of returning null we can return the amount limit that can be set by student_fees - amountPaid
       res
-        .status(STATUS_CODES.CREATE_FAILURE)
+        .status(STATUS_CODES.BAD_REQUEST)
         .json(
           errorJson(
-            'amount cannot be greaterThan than (student_fees - previously Paid Payments).',
-            null
+            'Payment amount cannot exceed remaining fee balance (student_fees minus previously paid amount)',
+            ERROR_CODES.PAYMENT_EXCEEDS_BALANCE
           )
         );
       return;
@@ -341,7 +414,9 @@ export async function createPayment(
   } catch (error) {
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Internal server error', null));
+      .json(
+        errorJson('Failed to create payment', ERROR_CODES.PAYMENT_CREATE_FAILED)
+      );
   }
 }
 
@@ -421,7 +496,10 @@ export async function editPayment(
       res
         .status(STATUS_CODES.SELECT_FAILURE)
         .json(
-          errorJson('Payment record not found or payment amount is null', null)
+          errorJson(
+            'Payment record not found or payment amount is null',
+            ERROR_CODES.PAYMENT_NOT_FOUND
+          )
         );
       return;
     }
@@ -430,7 +508,10 @@ export async function editPayment(
       res
         .status(STATUS_CODES.BAD_REQUEST)
         .json(
-          errorJson('User Id is null that is that user has been Deleted!', null)
+          errorJson(
+            'Cannot edit payment because the associated user account has been deleted',
+            ERROR_CODES.PAYMENT_USER_DELETED
+          )
         );
       return;
     }
@@ -443,13 +524,18 @@ export async function editPayment(
     if (!student) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Student not found', null));
+        .json(errorJson('Student not found', ERROR_CODES.STUDENT_NOT_FOUND));
       return;
     }
     if (!student.pending_fees || student.pending_fees.lessThanOrEqualTo(0)) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Student has no pending fees to pay', null));
+        .json(
+          errorJson(
+            'Student has no pending fees to pay',
+            ERROR_CODES.NO_PENDING_FEES
+          )
+        );
       return;
     }
 
@@ -464,7 +550,10 @@ export async function editPayment(
       res
         .status(STATUS_CODES.BAD_REQUEST)
         .json(
-          errorJson('Amount paid cannot be greater than pending fees', null)
+          errorJson(
+            'Amount paid cannot be greater than pending fees',
+            ERROR_CODES.PAYMENT_EXCEEDS_BALANCE
+          )
         );
       return;
     }
@@ -502,7 +591,9 @@ export async function editPayment(
   } catch (error) {
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Internal server error', null));
+      .json(
+        errorJson('Failed to update payment', ERROR_CODES.PAYMENT_UPDATE_FAILED)
+      );
   }
 }
 
@@ -515,7 +606,12 @@ export const editStudentFees = async (
   if (!student_id || !year) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('studentDetail id and year required', null));
+      .json(
+        errorJson(
+          'student_id and year are required',
+          ERROR_CODES.MISSING_REQUIRED_FIELDS
+        )
+      );
     return;
   }
   try {
@@ -524,7 +620,12 @@ export const editStudentFees = async (
     if (isNaN(numYear) || isNaN(studentFees)) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('year or student_fees is NaN', null));
+        .json(
+          errorJson(
+            'year and student_fees must be valid numbers',
+            ERROR_CODES.INVALID_INPUT
+          )
+        );
       return;
     }
 
@@ -545,8 +646,13 @@ export const editStudentFees = async (
 
     if (!fee) {
       res
-        .status(STATUS_CODES.UPDATE_FAILURE)
-        .json(errorJson('year is NaN', null));
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(
+          errorJson(
+            'Fee record not found for the given student_id and year',
+            ERROR_CODES.FEE_NOT_FOUND
+          )
+        );
       return;
     }
 
@@ -554,11 +660,11 @@ export const editStudentFees = async (
 
     if (studentFeesDecimal.greaterThan(fee.total_fees)) {
       res
-        .status(STATUS_CODES.UPDATE_FAILURE)
+        .status(STATUS_CODES.BAD_REQUEST)
         .json(
           errorJson(
-            'student_fees cannot be greater than than total_fees.',
-            null
+            'student_fees cannot be greater than total_fees',
+            ERROR_CODES.FEES_EXCEED_TOTAL
           )
         );
       return;
@@ -570,11 +676,11 @@ export const editStudentFees = async (
 
     if (studentFeesDecimal.lessThan(feesPaid)) {
       res
-        .status(STATUS_CODES.UPDATE_FAILURE)
+        .status(STATUS_CODES.BAD_REQUEST)
         .json(
           errorJson(
-            'student_fees cannot be less than the fees aldready paid.',
-            null
+            'student_fees cannot be less than the fees already paid',
+            ERROR_CODES.FEES_BELOW_PAID
           )
         );
       return;
@@ -591,7 +697,12 @@ export const editStudentFees = async (
   } catch (error) {
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Edit student fees failed', null));
+      .json(
+        errorJson(
+          'Failed to update student fees',
+          ERROR_CODES.FEE_UPDATE_FAILED
+        )
+      );
   }
 };
 
