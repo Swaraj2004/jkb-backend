@@ -2,6 +2,8 @@ node_modules
 logs
 dist
 .env
+.env.*
+!.env.example
 
 prisma/dev.db
 prisma/dev.db-journal
@@ -10,4 +12,5 @@ prisma/.env
 prisma/generated/
 
 *.sql
+!prisma/migrations/**/migration.sql
 *.dump
