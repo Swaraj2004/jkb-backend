@@ -3,6 +3,7 @@ import { prismaClient } from '../utils/database';
 import { errorJson, successJson } from '../utils/common_funcs';
 import {
   ADMIN_ROLE,
+  ERROR_CODES,
   PROFESSOR_ROLE,
   STUDENT_ROLE,
   SUPER_ADMIN_ROLE,
@@ -68,7 +69,12 @@ export async function getLectureAttendance(
     if (!lectureId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('lectureId is required', null));
+        .json(
+          errorJson(
+            'lecture_id is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -85,7 +91,7 @@ export async function getLectureAttendance(
     if (!lecture) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Lecture not found', null));
+        .json(errorJson('Lecture not found', ERROR_CODES.LECTURE_NOT_FOUND));
       return;
     }
 
@@ -93,7 +99,12 @@ export async function getLectureAttendance(
       if (lecture.professor_id !== req.user.user_id) {
         res
           .status(STATUS_CODES.FORBIDDEN_REQUEST)
-          .json(errorJson('Forbidden: lecture does not belong to you', null));
+          .json(
+            errorJson(
+              'Forbidden: lecture does not belong to you',
+              ERROR_CODES.LECTURE_OWNERSHIP_DENIED
+            )
+          );
         return;
       }
     }
@@ -153,8 +164,13 @@ export async function getLectureAttendance(
       .json(successJson('Records fetched successfully', studentAttendance));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal server error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch lecture attendance',
+          ERROR_CODES.ATTENDANCE_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -173,7 +189,12 @@ export async function getStudentBatches(
     if (!resolvedStudentDetailId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('StudentId not found or invalid', null));
+        .json(
+          errorJson(
+            'Valid student_id is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -197,8 +218,13 @@ export async function getStudentBatches(
       );
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal server error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch student batches',
+          ERROR_CODES.BATCH_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -212,7 +238,12 @@ export async function getStudentBatchAttendance(
     if (!batchId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('batch_id required', null));
+        .json(
+          errorJson(
+            'batch_id is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -222,7 +253,9 @@ export async function getStudentBatchAttendance(
     if (!resolvedStudentDetailId) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Student record not found', null));
+        .json(
+          errorJson('Student record not found', ERROR_CODES.STUDENT_NOT_FOUND)
+        );
       return;
     }
 
@@ -248,7 +281,7 @@ export async function getStudentBatchAttendance(
     if (!batch) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Batch not found', null));
+        .json(errorJson('Batch not found', ERROR_CODES.BATCH_NOT_FOUND));
       return;
     }
 
@@ -261,7 +294,12 @@ export async function getStudentBatchAttendance(
       if (!enrolled) {
         res
           .status(STATUS_CODES.FORBIDDEN_REQUEST)
-          .json(errorJson('Forbidden: not enrolled in this batch', null));
+          .json(
+            errorJson(
+              'Forbidden: not enrolled in this batch',
+              ERROR_CODES.BATCH_NOT_ENROLLED
+            )
+          );
         return;
       }
     }
@@ -272,7 +310,12 @@ export async function getStudentBatchAttendance(
       if (!ok) {
         res
           .status(STATUS_CODES.FORBIDDEN_REQUEST)
-          .json(errorJson('Forbidden: not assigned to this batch', null));
+          .json(
+            errorJson(
+              'Forbidden: not assigned to this batch',
+              ERROR_CODES.BATCH_NOT_ASSIGNED
+            )
+          );
         return;
       }
     }
@@ -303,8 +346,13 @@ export async function getStudentBatchAttendance(
       );
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal server error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch student batch attendance',
+          ERROR_CODES.ATTENDANCE_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -318,7 +366,12 @@ export async function markAttendance(
     if (!lectureId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('LectureId required', null));
+        .json(
+          errorJson(
+            'lecture_id is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -336,14 +389,19 @@ export async function markAttendance(
     if (!lecture) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Lecture not found', null));
+        .json(errorJson('Lecture not found', ERROR_CODES.LECTURE_NOT_FOUND));
       return;
     }
 
     if (!lecture.attendance_toggle) {
       res
         .status(STATUS_CODES.FORBIDDEN_REQUEST)
-        .json(errorJson('Attendance is closed for this lecture', null));
+        .json(
+          errorJson(
+            'Attendance is closed for this lecture',
+            ERROR_CODES.ATTENDANCE_CLOSED
+          )
+        );
       return;
     }
 
@@ -355,7 +413,7 @@ export async function markAttendance(
     if (!resolvedStudentDetailId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Invalid student_id', null));
+        .json(errorJson('Invalid student_id', ERROR_CODES.INVALID_INPUT));
       return;
     }
 
@@ -364,7 +422,12 @@ export async function markAttendance(
       if (lecture.professor_id !== req.user.user_id) {
         res
           .status(STATUS_CODES.FORBIDDEN_REQUEST)
-          .json(errorJson('Forbidden: lecture does not belong to you', null));
+          .json(
+            errorJson(
+              'Forbidden: lecture does not belong to you',
+              ERROR_CODES.LECTURE_OWNERSHIP_DENIED
+            )
+          );
         return;
       }
     }
@@ -378,7 +441,12 @@ export async function markAttendance(
     if (!enrolled) {
       res
         .status(STATUS_CODES.FORBIDDEN_REQUEST)
-        .json(errorJson('Forbidden: not enrolled in this lecture batch', null));
+        .json(
+          errorJson(
+            'Forbidden: not enrolled in this lecture batch',
+            ERROR_CODES.BATCH_NOT_ENROLLED
+          )
+        );
       return;
     }
 
@@ -408,8 +476,13 @@ export async function markAttendance(
       // console.log(diffInMins);
       if (diffInMins < ATTENDANCE_WAIT_TIME) {
         res
-          .status(STATUS_CODES.UPDATE_FAILURE)
-          .json(errorJson('Wait to mark-attendance again.', lectureId));
+          .status(STATUS_CODES.TOO_MANY_REQUESTS)
+          .json(
+            errorJson(
+              `Please wait ${ATTENDANCE_WAIT_TIME} minutes before marking attendance again`,
+              ERROR_CODES.ATTENDANCE_RATE_LIMITED
+            )
+          );
         return;
       }
 
@@ -445,7 +518,12 @@ export async function markAttendance(
   } catch (error) {
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Internal Server error!', null));
+      .json(
+        errorJson(
+          'Failed to mark attendance',
+          ERROR_CODES.ATTENDANCE_MARK_FAILED
+        )
+      );
   }
 }
 
@@ -458,7 +536,12 @@ export async function toggleLectureAttendance(
     if (!lectureId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('lectureId is required', null));
+        .json(
+          errorJson(
+            'lecture_id is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -471,7 +554,12 @@ export async function toggleLectureAttendance(
     if (typeof attendance_toggle !== 'boolean') {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('attendance_toggle must be a boolean', null));
+        .json(
+          errorJson(
+            'attendance_toggle must be a boolean',
+            ERROR_CODES.INVALID_INPUT
+          )
+        );
       return;
     }
 
@@ -483,7 +571,7 @@ export async function toggleLectureAttendance(
     if (!lecture) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Lecture not found', null));
+        .json(errorJson('Lecture not found', ERROR_CODES.LECTURE_NOT_FOUND));
       return;
     }
 
@@ -491,7 +579,12 @@ export async function toggleLectureAttendance(
       if (lecture.professor_id !== req.user.user_id) {
         res
           .status(STATUS_CODES.FORBIDDEN_REQUEST)
-          .json(errorJson('Forbidden: lecture does not belong to you', null));
+          .json(
+            errorJson(
+              'Forbidden: lecture does not belong to you',
+              ERROR_CODES.LECTURE_OWNERSHIP_DENIED
+            )
+          );
         return;
       }
     }
@@ -519,7 +612,12 @@ export async function toggleLectureAttendance(
   } catch (error) {
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(
+        errorJson(
+          'Failed to toggle lecture attendance',
+          ERROR_CODES.ATTENDANCE_TOGGLE_FAILED
+        )
+      );
   }
 }
 
@@ -532,7 +630,12 @@ export async function toggleBatchAttendance(
     if (!batchId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('batchId is required', null));
+        .json(
+          errorJson(
+            'batch_id is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -540,7 +643,12 @@ export async function toggleBatchAttendance(
     if (typeof attendance_toggle !== 'boolean') {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('attendance_toggle must be a boolean', null));
+        .json(
+          errorJson(
+            'attendance_toggle must be a boolean',
+            ERROR_CODES.INVALID_INPUT
+          )
+        );
       return;
     }
 
@@ -549,7 +657,12 @@ export async function toggleBatchAttendance(
       if (!ok) {
         res
           .status(STATUS_CODES.FORBIDDEN_REQUEST)
-          .json(errorJson('Forbidden: not assigned to this batch', null));
+          .json(
+            errorJson(
+              'Forbidden: not assigned to this batch',
+              ERROR_CODES.BATCH_NOT_ASSIGNED
+            )
+          );
         return;
       }
     }
@@ -562,7 +675,7 @@ export async function toggleBatchAttendance(
     if (!batchExists) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Batch not found', null));
+        .json(errorJson('Batch not found', ERROR_CODES.BATCH_NOT_FOUND));
       return;
     }
 
@@ -581,6 +694,11 @@ export async function toggleBatchAttendance(
   } catch (error) {
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(
+        errorJson(
+          'Failed to toggle batch attendance',
+          ERROR_CODES.ATTENDANCE_TOGGLE_FAILED
+        )
+      );
   }
 }

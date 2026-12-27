@@ -1,7 +1,8 @@
 import express, { Request, Response } from 'express';
 import { errorJson, successJson } from '../utils/common_funcs';
 import { prismaClient } from '../utils/database';
-import { STATUS_CODES } from '../utils/consts';
+import { ERROR_CODES, STATUS_CODES } from '../utils/consts';
+import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 
 export async function editBranch(req: Request, res: Response): Promise<void> {
   try {
@@ -11,7 +12,12 @@ export async function editBranch(req: Request, res: Response): Promise<void> {
     if (!name) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Name Parameter is required', null));
+        .json(
+          errorJson(
+            'Branch name is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -24,9 +30,20 @@ export async function editBranch(req: Request, res: Response): Promise<void> {
       .status(STATUS_CODES.UPDATE_SUCCESS)
       .json(successJson('Branch Updated Successfully', 1));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Branch not found', ERROR_CODES.BRANCH_NOT_FOUND));
+      return;
+    }
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Internal server error', null));
+      .json(
+        errorJson('Failed to update branch', ERROR_CODES.BRANCH_UPDATE_FAILED)
+      );
   }
 }
 
@@ -42,9 +59,20 @@ export async function deleteBranch(req: Request, res: Response): Promise<void> {
       .status(STATUS_CODES.DELETE_SUCCESS)
       .send(successJson('Branch Deleted Succesfully!', 1));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Branch not found', ERROR_CODES.BRANCH_NOT_FOUND));
+      return;
+    }
     res
       .status(STATUS_CODES.DELETE_FAILURE)
-      .json(errorJson('Internal server error', null));
+      .json(
+        errorJson('Failed to delete branch', ERROR_CODES.BRANCH_DELETE_FAILED)
+      );
   }
 }
 
@@ -63,7 +91,7 @@ export async function getBranchById(
     if (!branch) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Branch not found', null));
+        .json(errorJson('Branch not found', ERROR_CODES.BRANCH_NOT_FOUND));
       return;
     }
 
@@ -72,8 +100,10 @@ export async function getBranchById(
       .json(successJson('Get branch SuccessFull!', branch));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson('Failed to fetch branch', ERROR_CODES.BRANCH_FETCH_FAILED)
+      );
   }
 }
 
@@ -90,8 +120,10 @@ export async function getAllBranchesIdName(
       .json(successJson('Get Branches SuccessFul', branches));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal server error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson('Failed to fetch branches', ERROR_CODES.BRANCH_FETCH_FAILED)
+      );
   }
 }
 
@@ -102,7 +134,12 @@ export async function createBranch(req: Request, res: Response): Promise<void> {
     if (!name) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Name is required', null));
+        .json(
+          errorJson(
+            'Branch name is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -116,6 +153,8 @@ export async function createBranch(req: Request, res: Response): Promise<void> {
   } catch (error) {
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Internal server error', null));
+      .json(
+        errorJson('Failed to create branch', ERROR_CODES.BRANCH_CREATE_FAILED)
+      );
   }
 }

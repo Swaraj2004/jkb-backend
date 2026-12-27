@@ -13,7 +13,12 @@ import {
   authMiddleware,
   authorizeRoles,
 } from '../middlewares/authMiddleware';
-import { ADMIN_ROLE, PROFESSOR_ROLE, STUDENT_ROLE } from '../utils/consts';
+import {
+  ADMIN_ROLE,
+  ERROR_CODES,
+  PROFESSOR_ROLE,
+  STUDENT_ROLE,
+} from '../utils/consts';
 import { errorJson } from '../utils/common_funcs';
 
 const router = express.Router();
@@ -50,7 +55,9 @@ router.get(
   async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     // another student cant access this route only current authorizedStundent and professor
     if (!req.user) {
-      res.status(401).json(errorJson('Please log in first', null));
+      res
+        .status(401)
+        .json(errorJson('Authentication required', ERROR_CODES.UNAUTHORIZED));
       return;
     }
 
@@ -58,7 +65,14 @@ router.get(
       req.user!.role_name == STUDENT_ROLE &&
       req.user.user_id != req.params.user_id
     ) {
-      res.status(403).json(errorJson('Unauthorized', null));
+      res
+        .status(403)
+        .json(
+          errorJson(
+            'Forbidden: Students can only view their own profile',
+            ERROR_CODES.FORBIDDEN
+          )
+        );
       return;
     }
     return getUserById(req, res, req.params.user_id);

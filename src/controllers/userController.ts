@@ -4,12 +4,14 @@ import { prismaClient } from '../utils/database';
 import {
   DEFAULT_QUERRY_LIMIT,
   DEFAULT_QUERRY_OFFSET,
+  ERROR_CODES,
   LOGGING_INFO,
   SALT,
   STATUS_CODES,
   STUDENT_ROLE,
 } from '../utils/consts';
 import { User } from '@prisma/client';
+import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { successJson, errorJson } from '../utils/common_funcs';
 import { UserStudentRequestBody } from '../models/userStudentReqBody';
 import { getTotalAmout } from './studentDetailsController';
@@ -25,6 +27,17 @@ export const createUser = async (
 ): Promise<void> => {
   try {
     const user: RequestBody = req.body;
+    if (!user.email || !user.password || !user.role_id) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'email, password, and role_id are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
+      return;
+    }
     user.password = await hash(user.password, SALT); // Hash the password
 
     const userRole = await prismaClient.role.findUnique({
@@ -33,14 +46,24 @@ export const createUser = async (
 
     if (!userRole) {
       res
-        .status(STATUS_CODES.CREATE_FAILURE)
-        .json(errorJson('User role not found', null));
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(
+          errorJson(
+            'Role not found for the given role_id',
+            ERROR_CODES.ROLE_NOT_FOUND
+          )
+        );
       return; // dont allow to create a new user
     }
     if (userRole.name === 'super_admin') {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Cannot create a new Super Admin', null));
+        .json(
+          errorJson(
+            'Cannot create a new Super Admin user',
+            ERROR_CODES.SUPER_ADMIN_PROTECTED
+          )
+        );
       return;
     }
 
@@ -78,9 +101,23 @@ export const createUser = async (
       .status(STATUS_CODES.CREATE_SUCCESS)
       .json(successJson('Record inserted Successfully', newUser.id));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      res
+        .status(STATUS_CODES.CONFLICT)
+        .json(
+          errorJson(
+            'A user with this email already exists',
+            ERROR_CODES.USER_ALREADY_EXISTS
+          )
+        );
+      return;
+    }
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Failed to create user', null));
+      .json(errorJson('Failed to create user', ERROR_CODES.USER_CREATE_FAILED));
   }
 };
 
@@ -90,6 +127,17 @@ export const createStudent = async (
 ): Promise<void> => {
   try {
     const user: User = req.body;
+    if (!user.email || !user.password) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'email and password are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
+      return;
+    }
     user.password = await hash(user.password, SALT); // Hash the password
 
     const studentRole = await prismaClient.role.findUnique({
@@ -98,8 +146,13 @@ export const createStudent = async (
 
     if (!studentRole) {
       res
-        .status(STATUS_CODES.CREATE_FAILURE)
-        .json(errorJson('Student role not found', null));
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(
+          errorJson(
+            'Student role not found in the system',
+            ERROR_CODES.ROLE_NOT_FOUND
+          )
+        );
       return; // dont allow to create a new user
     }
 
@@ -134,9 +187,25 @@ export const createStudent = async (
       .status(STATUS_CODES.CREATE_SUCCESS)
       .json(successJson('Record inserted Successfully', newUser.id));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      res
+        .status(STATUS_CODES.CONFLICT)
+        .json(
+          errorJson(
+            'A user with this email already exists',
+            ERROR_CODES.USER_ALREADY_EXISTS
+          )
+        );
+      return;
+    }
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Failed to create user', null));
+      .json(
+        errorJson('Failed to create student user', ERROR_CODES.USER_CREATE_FAILED)
+      );
   }
 };
 
@@ -146,10 +215,26 @@ export const createUserAndStudent = async (
 ): Promise<void> => {
   try {
     const user: UserStudentRequestBody = req.body;
+    if (!user.email || !user.password) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'email and password are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
+      return;
+    }
     if (!user.studentDetail) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('studentDetail is required', null));
+        .json(
+          errorJson(
+            'studentDetail is required',
+            ERROR_CODES.STUDENT_DETAIL_REQUIRED
+          )
+        );
       return;
     }
 
@@ -161,8 +246,13 @@ export const createUserAndStudent = async (
 
     if (!studentRole) {
       res
-        .status(STATUS_CODES.CREATE_FAILURE)
-        .json(errorJson('Student role not found', null));
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(
+          errorJson(
+            'Student role not found in the system',
+            ERROR_CODES.ROLE_NOT_FOUND
+          )
+        );
       return; // dont allow to create a new user
     }
 
@@ -262,10 +352,42 @@ export const createUserAndStudent = async (
       .status(STATUS_CODES.CREATE_SUCCESS)
       .json(successJson('Record inserted Successfully', newUser.id));
   } catch (error) {
-    // console.error("create user error:", error);
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      res
+        .status(STATUS_CODES.CONFLICT)
+        .json(
+          errorJson(
+            'A user with this email already exists',
+            ERROR_CODES.USER_ALREADY_EXISTS
+          )
+        );
+      return;
+    }
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2003'
+    ) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'Invalid branch_id, package_id, or subject_id provided',
+            ERROR_CODES.INVALID_FOREIGN_KEY
+          )
+        );
+      return;
+    }
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Failed to create user', null));
+      .json(
+        errorJson(
+          'Failed to create user and student details',
+          ERROR_CODES.USER_CREATE_FAILED
+        )
+      );
   }
 };
 
@@ -329,14 +451,23 @@ export const getUserById = async (
       },
     });
 
+    if (!user) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('User not found', ERROR_CODES.USER_NOT_FOUND));
+      return;
+    }
+
     res
       .status(STATUS_CODES.SELECT_SUCCESS)
       .json(successJson('Users fetched successfully', user));
   } catch (error) {
     // console.error(error);
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Failed to fetch user by id.', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson('Failed to fetch user by ID', ERROR_CODES.USER_FETCH_FAILED)
+      );
   }
 };
 
@@ -385,7 +516,7 @@ export const getUsers = async (
         .json(
           errorJson(
             'A valid year query parameter is required, e.g., ?year=2025',
-            null
+            ERROR_CODES.INVALID_YEAR
           )
         );
       return;
@@ -470,8 +601,8 @@ export const getUsers = async (
       .json(successJson('Users fetched successfully', users));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Failed to fetch users', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(errorJson('Failed to fetch users', ERROR_CODES.USER_FETCH_FAILED));
   }
 };
 
@@ -500,11 +631,18 @@ export const deleteUser = async (
       .status(STATUS_CODES.DELETE_SUCCESS)
       .json(successJson('Record deleted Successfully', 1));
   } catch (error) {
-    // console.error(error);
-    // NOTE: handle error when id does not exist
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('User not found', ERROR_CODES.USER_NOT_FOUND));
+      return;
+    }
     res
       .status(STATUS_CODES.DELETE_FAILURE)
-      .json(errorJson('Failed to delete user', null));
+      .json(errorJson('Failed to delete user', ERROR_CODES.USER_DELETE_FAILED));
   }
 };
 
@@ -519,7 +657,10 @@ export const updateUser = async (
       res
         .status(STATUS_CODES.BAD_REQUEST)
         .json(
-          errorJson('User identifier missing', 'Provide either ID or Email')
+          errorJson(
+            'User identifier is missing. Provide either id or email',
+            ERROR_CODES.USER_IDENTIFIER_MISSING
+          )
         );
       return;
     }
@@ -539,8 +680,31 @@ export const updateUser = async (
       .status(STATUS_CODES.UPDATE_SUCCESS)
       .json(successJson('Record Updated Successfully', 1));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('User not found', ERROR_CODES.USER_NOT_FOUND));
+      return;
+    }
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      res
+        .status(STATUS_CODES.CONFLICT)
+        .json(
+          errorJson(
+            'A user with this email already exists',
+            ERROR_CODES.USER_ALREADY_EXISTS
+          )
+        );
+      return;
+    }
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Failed to update user', null));
+      .json(errorJson('Failed to update user', ERROR_CODES.USER_UPDATE_FAILED));
   }
 };

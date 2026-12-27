@@ -1,7 +1,8 @@
 import { Request, Response } from 'express';
 import { prismaClient } from '../utils/database';
 import { errorJson, successJson } from '../utils/common_funcs';
-import { STATUS_CODES } from '../utils/consts';
+import { ERROR_CODES, STATUS_CODES } from '../utils/consts';
+import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 
 export const getProducts = (req: Request, res: Response) => {
   res.json([
@@ -32,8 +33,13 @@ export async function getProfessorBatches(
       .json(successJson('Batches fetched successfully', batches));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch professor batches',
+          ERROR_CODES.BATCH_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -47,7 +53,12 @@ export async function createProfessorBatch(
     if (!subject_id || !name) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('subject_id and name are required', null));
+        .json(
+          errorJson(
+            'subject_id and name are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -62,9 +73,23 @@ export async function createProfessorBatch(
       .status(STATUS_CODES.CREATE_SUCCESS)
       .json(successJson('Batch created successfully', batch));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2003'
+    ) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'Invalid subject_id provided',
+            ERROR_CODES.INVALID_FOREIGN_KEY
+          )
+        );
+      return;
+    }
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(errorJson('Failed to create batch', ERROR_CODES.BATCH_CREATE_FAILED));
   }
 }
 
@@ -77,7 +102,12 @@ export async function updateProfessorBatch(
     if (!batch_id) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('batch_id are required', null));
+        .json(
+          errorJson(
+            'batch_id is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -92,7 +122,7 @@ export async function updateProfessorBatch(
         .json(
           errorJson(
             'At least one of `name`, `student_ids`, or `professor_ids` must be provided',
-            null
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
           )
         );
       return;
@@ -101,7 +131,12 @@ export async function updateProfessorBatch(
     if (student_ids !== undefined && !Array.isArray(student_ids)) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('student_ids must be an array of student IDs', null));
+        .json(
+          errorJson(
+            'student_ids must be an array of student IDs',
+            ERROR_CODES.INVALID_INPUT
+          )
+        );
       return;
     }
 
@@ -109,7 +144,10 @@ export async function updateProfessorBatch(
       res
         .status(STATUS_CODES.BAD_REQUEST)
         .json(
-          errorJson('professor_ids must be an array of professor IDs', null)
+          errorJson(
+            'professor_ids must be an array of professor IDs',
+            ERROR_CODES.INVALID_INPUT
+          )
         );
       return;
     }
@@ -147,9 +185,18 @@ export async function updateProfessorBatch(
       .status(STATUS_CODES.UPDATE_SUCCESS)
       .json(successJson('Batch updated successfully', 1));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Batch not found', ERROR_CODES.BATCH_NOT_FOUND));
+      return;
+    }
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(errorJson('Failed to update batch', ERROR_CODES.BATCH_UPDATE_FAILED));
   }
 }
 
@@ -162,7 +209,12 @@ export async function deleteProfessorBatch(
     if (!batch_id) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('batch_id is required', null));
+        .json(
+          errorJson(
+            'batch_id is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -172,8 +224,17 @@ export async function deleteProfessorBatch(
       .status(STATUS_CODES.DELETE_SUCCESS)
       .json(successJson('Batch deleted successfully', 1));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Batch not found', ERROR_CODES.BATCH_NOT_FOUND));
+      return;
+    }
     res
       .status(STATUS_CODES.DELETE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(errorJson('Failed to delete batch', ERROR_CODES.BATCH_DELETE_FAILED));
   }
 }

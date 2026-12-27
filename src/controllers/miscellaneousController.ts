@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import {
   emailPassword,
+  ERROR_CODES,
   fromEmail,
   GEMINI_API_KEYS,
   gemini_url,
@@ -10,6 +11,7 @@ import {
 } from '../utils/consts';
 import { errorJson, successJson } from '../utils/common_funcs';
 import { prismaClient } from '../utils/database';
+import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import {
   BranchFormResponse,
   QnaFormResponse,
@@ -32,7 +34,12 @@ export async function getCarrerPrediction(
   if (!body.questions || !body.email) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Email and Questions Required', null));
+      .json(
+        errorJson(
+          'email and questions are required',
+          ERROR_CODES.MISSING_REQUIRED_FIELDS
+        )
+      );
     return;
   }
 
@@ -40,7 +47,7 @@ export async function getCarrerPrediction(
   if (!email_regex.test(body.email)) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Invalid email format', null));
+      .json(errorJson('Invalid email format', ERROR_CODES.INVALID_EMAIL_FORMAT));
     return;
   }
 
@@ -61,11 +68,11 @@ export async function getCarrerPrediction(
     });
     if (user) {
       res
-        .status(STATUS_CODES.CREATE_FAILURE)
+        .status(STATUS_CODES.CONFLICT)
         .json(
           errorJson(
-            'An enquiry with this email or contact no. already exists. Duplicate submissions are not allowed.',
-            null
+            'An enquiry with this email or contact number already exists. Duplicate submissions are not allowed',
+            ERROR_CODES.ENQUIRY_ALREADY_EXISTS
           )
         );
       return;
@@ -85,7 +92,12 @@ export async function getCarrerPrediction(
     if (!newEnquiry) {
       res
         .status(STATUS_CODES.CREATE_FAILURE)
-        .json(errorJson('New Enquiry not Created!', null));
+        .json(
+          errorJson(
+            'Failed to create Q&A enquiry',
+            ERROR_CODES.ENQUIRY_CREATE_FAILED
+          )
+        );
       return;
     }
 
@@ -101,7 +113,7 @@ export async function getCarrerPrediction(
     // if (sendEmail) {
     // sendRespone(data, payload, res, GEMINI_API_KEYS.length, newEnquiry.email);
     // }
-    return sendRespone(
+    return await sendRespone(
       data,
       payload,
       res,
@@ -110,11 +122,11 @@ export async function getCarrerPrediction(
     );
   } catch (err) {
     res
-      .status(STATUS_CODES.CREATE_FAILURE)
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
       .json(
         errorJson(
-          'Error occured in either database or AI Model Response!',
-          null
+          'Failed to process career prediction request',
+          ERROR_CODES.AI_RESPONSE_FAILED
         )
       );
     // const message = err instanceof Error ? err.message : 'Something went wrong';
@@ -133,8 +145,13 @@ async function sendRespone(
 ): Promise<void> {
   if (round < 1) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('No candidates returned by Gemini', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to generate recommendation from AI model',
+          ERROR_CODES.AI_RESPONSE_FAILED
+        )
+      );
     return;
   }
   if (data.candidates && data.candidates.length > 0) {
@@ -142,7 +159,7 @@ async function sendRespone(
     if (emailId) {
       const subject = 'Your Career Prediction Report';
       const htmlreply = await marked(reply);
-      const sentEmail = sendEmail(
+      const sentEmail = await sendEmail(
         subject,
         htmlreply,
         emailId,
@@ -153,11 +170,11 @@ async function sendRespone(
       );
       if (!sentEmail) {
         res
-          .status(STATUS_CODES.CREATE_FAILURE)
+          .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
           .json(
-            successJson(
-              'Gemini Response received, but failed to send email!',
-              null
+            errorJson(
+              'Recommendation generated, but failed to send email',
+              ERROR_CODES.EMAIL_SEND_FAILED
             )
           );
         return;
@@ -211,7 +228,12 @@ export async function getBranchPrediction(
   if (!body.branch_qna || !body.email) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Email and Questions Required', null));
+      .json(
+        errorJson(
+          'email and branch_qna are required',
+          ERROR_CODES.MISSING_REQUIRED_FIELDS
+        )
+      );
     return;
   }
 
@@ -226,11 +248,11 @@ export async function getBranchPrediction(
     });
     if (branchEnquiry) {
       res
-        .status(STATUS_CODES.CREATE_FAILURE)
+        .status(STATUS_CODES.CONFLICT)
         .json(
           errorJson(
-            'An enquiry with this email or contact no. already exists. Duplicate submissions are not allowed.',
-            null
+            'A branch enquiry with this email or contact number already exists. Duplicate submissions are not allowed',
+            ERROR_CODES.ENQUIRY_ALREADY_EXISTS
           )
         );
       return;
@@ -250,7 +272,12 @@ export async function getBranchPrediction(
     if (!newEnquiry) {
       res
         .status(STATUS_CODES.CREATE_FAILURE)
-        .json(errorJson('New Enquiry not Created!', null));
+        .json(
+          errorJson(
+            'Failed to create branch enquiry',
+            ERROR_CODES.ENQUIRY_CREATE_FAILED
+          )
+        );
       return;
     }
 
@@ -265,7 +292,7 @@ export async function getBranchPrediction(
     const data = await getGeminiResponse(gemini_url, currentIndex, payload);
     // console.log(data);
     if (sendEmail) {
-      return sendRespone(
+      return await sendRespone(
         data,
         payload,
         res,
@@ -273,14 +300,14 @@ export async function getBranchPrediction(
         newEnquiry.email
       );
     }
-    return sendRespone(data, payload, res, GEMINI_API_KEYS.length, null);
+    return await sendRespone(data, payload, res, GEMINI_API_KEYS.length, null);
   } catch (err) {
     res
-      .status(STATUS_CODES.CREATE_FAILURE)
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
       .json(
         errorJson(
-          'Error occured in either database or AI Model Response!',
-          null
+          'Failed to process branch prediction request',
+          ERROR_CODES.AI_RESPONSE_FAILED
         )
       );
   }
@@ -294,7 +321,9 @@ export async function createContactEnquiry(
   if (!body.contact) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Contact number is Required', null));
+      .json(
+        errorJson('contact is required', ERROR_CODES.MISSING_REQUIRED_FIELDS)
+      );
     return;
   }
   try {
@@ -312,9 +341,28 @@ export async function createContactEnquiry(
       .status(STATUS_CODES.CREATE_SUCCESS)
       .json(successJson('Contact Saved Successfully!', contactEnquiry.id));
   } catch (err) {
+    if (
+      err instanceof PrismaClientKnownRequestError &&
+      err.code === 'P2002'
+    ) {
+      res
+        .status(STATUS_CODES.CONFLICT)
+        .json(
+          errorJson(
+            'A contact enquiry with this email or contact number already exists',
+            ERROR_CODES.ENQUIRY_ALREADY_EXISTS
+          )
+        );
+      return;
+    }
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Contact not saved Unsuccessful!', null));
+      .json(
+        errorJson(
+          'Failed to save contact enquiry',
+          ERROR_CODES.ENQUIRY_CREATE_FAILED
+        )
+      );
   }
 }
 
@@ -339,7 +387,12 @@ export async function getContactEnquiry(
     if (isNaN(limit) || isNaN(offset)) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Limit or offset is NaN', null));
+        .json(
+          errorJson(
+            'limit and offset must be valid numbers',
+            ERROR_CODES.INVALID_PAGINATION
+          )
+        );
       return;
     }
 
@@ -353,8 +406,13 @@ export async function getContactEnquiry(
       .json(successJson('Contact Fetched Successfully!', contactEnquiry));
   } catch (err) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Contact fetch Unsuccessful!', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch contact enquiries',
+          ERROR_CODES.ENQUIRY_FETCH_FAILED
+        )
+      );
   }
 }
 export async function getQnaEnquiry(
@@ -387,7 +445,12 @@ export async function getQnaEnquiry(
     if (isNaN(limit) || isNaN(offset)) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Limit or offset is NaN', null));
+        .json(
+          errorJson(
+            'limit and offset must be valid numbers',
+            ERROR_CODES.INVALID_PAGINATION
+          )
+        );
       return;
     }
 
@@ -409,8 +472,13 @@ export async function getQnaEnquiry(
       .json(successJson('Qna Fetched Successfully!', contactEnquiry));
   } catch (err) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Qna fetch Unsuccessful!', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch Q&A enquiries',
+          ERROR_CODES.ENQUIRY_FETCH_FAILED
+        )
+      );
   }
 }
 export async function getBranchEnquiry(
@@ -445,7 +513,12 @@ export async function getBranchEnquiry(
     if (isNaN(limit) || isNaN(offset)) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Limit or offset is NaN', null));
+        .json(
+          errorJson(
+            'limit and offset must be valid numbers',
+            ERROR_CODES.INVALID_PAGINATION
+          )
+        );
       return;
     }
 
@@ -469,8 +542,13 @@ export async function getBranchEnquiry(
       );
   } catch (err) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Branch Enquiry fetch Unsuccessful!', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch branch enquiries',
+          ERROR_CODES.ENQUIRY_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -483,7 +561,12 @@ export async function createFacebookEnquiry(
   if (!body.contact || !body.email) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Contact number and email is Required', null));
+      .json(
+        errorJson(
+          'contact and email are required',
+          ERROR_CODES.MISSING_REQUIRED_FIELDS
+        )
+      );
     return;
   }
   try {
@@ -503,9 +586,28 @@ export async function createFacebookEnquiry(
         successJson('Facebook Enquiry Saved Successfully!', facebookEnquiry.id)
       );
   } catch (err) {
+    if (
+      err instanceof PrismaClientKnownRequestError &&
+      err.code === 'P2002'
+    ) {
+      res
+        .status(STATUS_CODES.CONFLICT)
+        .json(
+          errorJson(
+            'A Facebook enquiry with this email or contact number already exists',
+            ERROR_CODES.ENQUIRY_ALREADY_EXISTS
+          )
+        );
+      return;
+    }
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Facebook Enquiry not saved Unsuccessful!', null));
+      .json(
+        errorJson(
+          'Failed to save Facebook enquiry',
+          ERROR_CODES.ENQUIRY_CREATE_FAILED
+        )
+      );
   }
 }
 function trimOptionalString(value: unknown): string | null {
@@ -531,7 +633,7 @@ export async function createLead(
   if (!name) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Name is required', null));
+      .json(errorJson('Name is required', ERROR_CODES.MISSING_REQUIRED_FIELDS));
     return;
   }
 
@@ -544,7 +646,7 @@ export async function createLead(
   if (email && !EMAIL_REGEX.test(email)) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Invalid email format', null));
+      .json(errorJson('Invalid email format', ERROR_CODES.INVALID_EMAIL_FORMAT));
     return;
   }
 
@@ -552,7 +654,12 @@ export async function createLead(
   if (source !== null && source.length > 100) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Source must be 100 characters or fewer', null));
+      .json(
+        errorJson(
+          'Source must be 100 characters or fewer',
+          ERROR_CODES.INVALID_INPUT
+        )
+      );
     return;
   }
 
@@ -584,9 +691,9 @@ export async function createLead(
       .status(STATUS_CODES.CREATE_SUCCESS)
       .json(successJson('Lead captured successfully', lead));
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : 'Failed to capture lead';
-    res.status(STATUS_CODES.CREATE_FAILURE).json(errorJson(message, null));
+    res
+      .status(STATUS_CODES.CREATE_FAILURE)
+      .json(errorJson('Failed to capture lead', ERROR_CODES.LEAD_CREATE_FAILED));
   }
 }
 export async function getLeads(res: Response): Promise<void> {
@@ -597,8 +704,8 @@ export async function getLeads(res: Response): Promise<void> {
       .json(successJson('Leads fetched successfully.', leads));
   } catch (err) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Failed to fetch all leads', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(errorJson('Failed to fetch leads', ERROR_CODES.LEAD_FETCH_FAILED));
   }
 }
 
@@ -628,7 +735,12 @@ export async function getFacebookEnquiry(
     if (isNaN(limit) || isNaN(offset)) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Limit or offset is NaN', null));
+        .json(
+          errorJson(
+            'limit and offset must be valid numbers',
+            ERROR_CODES.INVALID_PAGINATION
+          )
+        );
       return;
     }
 
@@ -644,7 +756,12 @@ export async function getFacebookEnquiry(
       );
   } catch (err) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Facebook Enquiry fetch Unsuccessful!', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch Facebook enquiries',
+          ERROR_CODES.ENQUIRY_FETCH_FAILED
+        )
+      );
   }
 }
