@@ -5,6 +5,7 @@ import { errorJson, generateOTP, successJson } from './common_funcs';
 import { hash } from 'bcrypt';
 import {
   emailPassword,
+  ERROR_CODES,
   fromEmail,
   SALT,
   smtpPort,
@@ -25,7 +26,7 @@ export async function sendOTPOverEmail(
     if (!user) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('User record not found!', null));
+        .json(errorJson('User not found', ERROR_CODES.USER_NOT_FOUND));
       return;
     }
 
@@ -57,13 +58,20 @@ export async function sendOTPOverEmail(
         .json(successJson('OTP sent successfully!', null));
     } else {
       res
-        .status(STATUS_CODES.CREATE_FAILURE)
-        .json(errorJson('Error in sending email!', null));
+        .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+        .json(
+          errorJson('Failed to send OTP email', ERROR_CODES.EMAIL_SEND_FAILED)
+        );
     }
   } catch (error) {
     res
-      .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Error creating OTP record', error));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to generate or send OTP',
+          ERROR_CODES.OTP_SEND_FAILED
+        )
+      );
   }
 }
 
@@ -116,17 +124,29 @@ export async function verifyOTP(
       where: { email: userEmail },
     });
 
-    if (!otpDetails || !otpDetails.otp_code) {
+    if (!otpDetails) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('OTP not found', null));
+        .json(errorJson('User not found', ERROR_CODES.USER_NOT_FOUND));
+      return;
+    }
+
+    if (!otpDetails.otp_code) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(
+          errorJson(
+            'No OTP found for this user. Please request a new OTP',
+            ERROR_CODES.OTP_NOT_FOUND
+          )
+        );
       return;
     }
 
     if (parseInt(otpDetails.otp_code) !== otp) {
       res
         .status(STATUS_CODES.UNAUTHORIZED)
-        .json(errorJson('Invalid OTP', null));
+        .json(errorJson('Invalid OTP', ERROR_CODES.INVALID_OTP));
       return;
     }
 
@@ -140,8 +160,8 @@ export async function verifyOTP(
       .json(successJson('OTP verified successfully', null));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Error verifying OTP', error));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(errorJson('Failed to verify OTP', ERROR_CODES.OTP_VERIFY_FAILED));
   }
 }
 export async function resetPassword(
@@ -154,7 +174,12 @@ export async function resetPassword(
     if (!email_address || !password) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(successJson('Email Address and Password required!', null));
+        .json(
+          errorJson(
+            'email_address and password are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -165,7 +190,7 @@ export async function resetPassword(
     if (!userRecord) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('User Record Not Found', null));
+        .json(errorJson('User not found', ERROR_CODES.USER_NOT_FOUND));
       return;
     }
 
@@ -183,6 +208,8 @@ export async function resetPassword(
   } catch (error: any) {
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Error resetting password', error.message));
+      .json(
+        errorJson('Failed to reset password', ERROR_CODES.PASSWORD_RESET_FAILED)
+      );
   }
 }

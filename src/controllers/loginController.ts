@@ -4,6 +4,7 @@ import { Request, Response } from 'express';
 import { errorJson } from '../utils/common_funcs';
 import {
   ACCESS_TOKEN_EXPIRE_MINUTES,
+  ERROR_CODES,
   LOGGING_INFO,
   STATUS_CODES,
   TZ_INDIA,
@@ -17,6 +18,18 @@ export async function login(req: Request, res: Response): Promise<void> {
   try {
     const { email, password } = req.body;
 
+    if (!email || typeof email !== 'string' || !password || typeof password !== 'string') {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'Email and password are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
+      return;
+    }
+
     const userRecord = await prismaClient.user.findUnique({
       where: { email: email },
     });
@@ -24,13 +37,15 @@ export async function login(req: Request, res: Response): Promise<void> {
     if (!userRecord) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('User Record Not Found', null));
+        .json(errorJson('User not found', ERROR_CODES.USER_NOT_FOUND));
       return;
     }
 
     const passwordMatch = await compare(password, userRecord.password);
     if (!passwordMatch) {
-      res.status(401).json(errorJson('Invalid Credentials', null));
+      res
+        .status(STATUS_CODES.UNAUTHORIZED)
+        .json(errorJson('Invalid credentials', ERROR_CODES.INVALID_CREDENTIALS));
       return;
     }
 
@@ -47,7 +62,12 @@ export async function login(req: Request, res: Response): Promise<void> {
     if (!userRole) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('User Record Not Found', null));
+        .json(
+          errorJson(
+            'No role assigned to this user',
+            ERROR_CODES.USER_ROLE_NOT_FOUND
+          )
+        );
       return;
     }
 
@@ -101,8 +121,8 @@ export async function login(req: Request, res: Response): Promise<void> {
     res.status(STATUS_CODES.SELECT_SUCCESS).json(result);
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Failed to login user', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(errorJson('Failed to log in user', ERROR_CODES.LOGIN_FAILED));
   }
 }
 
@@ -112,6 +132,17 @@ export async function checkLoginStatus(
   userId: string
 ): Promise<void> {
   try {
+    if (!userId) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'User ID is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
+      return;
+    }
     const userLoginDetail = await prismaClient.user.findFirst({
       where: { id: userId },
       select: { lastlogin: true },
@@ -120,7 +151,12 @@ export async function checkLoginStatus(
     if (!userLoginDetail || !userLoginDetail.lastlogin) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('User Record Not Found or lastLogin not found', null));
+        .json(
+          errorJson(
+            'User not found or has never logged in',
+            ERROR_CODES.LOGIN_HISTORY_NOT_FOUND
+          )
+        );
       return;
     }
 
@@ -131,8 +167,8 @@ export async function checkLoginStatus(
 
     if (timeElapsed > ACCESS_TOKEN_EXPIRE_MINUTES) {
       res
-        .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('User logged out!', 0));
+        .status(STATUS_CODES.UNAUTHORIZED)
+        .json(errorJson('User logged out!', ERROR_CODES.SESSION_EXPIRED));
       return;
     }
 
@@ -144,6 +180,13 @@ export async function checkLoginStatus(
       time_left: timeLeft,
     });
   } catch (error) {
-    res.send(STATUS_CODES.UPDATE_FAILURE).json(errorJson('Server Error', null));
+    res
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to check login status',
+          ERROR_CODES.LOGIN_STATUS_CHECK_FAILED
+        )
+      );
   }
 }

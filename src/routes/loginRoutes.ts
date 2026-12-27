@@ -5,7 +5,7 @@ import {
   sendOTPOverEmail,
   verifyOTP,
 } from '../utils/send_email';
-import { STATUS_CODES } from '../utils/consts';
+import { ERROR_CODES, STATUS_CODES } from '../utils/consts';
 import { errorJson } from '../utils/common_funcs';
 
 const router = express.Router();
@@ -87,7 +87,19 @@ router.post(
 router.post(
   '/send-otp/:user_email',
   async (req: Request, res: Response): Promise<void> => {
-    return sendOTPOverEmail(req, res, req.params.user_email);
+    const email = req.params.user_email?.trim();
+    if (!email) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'Email address is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
+      return;
+    }
+    return sendOTPOverEmail(req, res, email);
   }
 );
 
@@ -146,7 +158,12 @@ router.post(
     if (!email_address || !password) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Email address and Password required!', null));
+        .json(
+          errorJson(
+            'email_address and password are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
     return resetPassword(req, res, email_address as string, password as string);
