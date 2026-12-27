@@ -1,5 +1,5 @@
+import 'dotenv/config';
 import express, { Request, Response } from 'express';
-import dotenv from 'dotenv';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import swaggerUi from 'swagger-ui-express';
@@ -18,8 +18,12 @@ import paymentRoutes from './routes/paymentRoutes';
 import testRoutes from './routes/testRoutes';
 import mhaiRoutes from './routes/mhai_routes';
 import miscellaneousRoutesRoutes from './routes/miscellaneousRoutes';
+import { errorHandler, notFoundHandler } from './middlewares/errorMiddleware';
+import { SECRET_KEY } from './utils/consts';
 
-dotenv.config();
+if (!SECRET_KEY) {
+  throw new Error('SECRET_KEY environment variable is required');
+}
 
 const app = express();
 app.set('trust proxy', 1);
@@ -48,6 +52,10 @@ app.use(
   })
 );
 app.use(express.json());
+app.use((req, _res, next) => {
+  if (req.body === undefined) req.body = {};
+  next();
+});
 app.use(cookieParser());
 
 // API Routes
@@ -71,5 +79,8 @@ app.use('/api/v3', miscellaneousRoutesRoutes);
 
 // Swagger UI
 app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 export default app;

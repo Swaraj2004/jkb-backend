@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { verifyToken } from '../utils/jwt_token';
 import { TokenPayload } from '../utils/jwt_payload';
 import { errorJson } from '../utils/common_funcs';
-import { STATUS_CODES, SUPER_ADMIN_ROLE } from '../utils/consts';
+import { ERROR_CODES, STATUS_CODES, SUPER_ADMIN_ROLE } from '../utils/consts';
 
 export interface AuthenticatedRequest extends Request {
   user?: TokenPayload;
@@ -18,7 +18,12 @@ export const authMiddleware = (
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res
       .status(STATUS_CODES.UNAUTHORIZED)
-      .json(errorJson('AuthHeader absent or Invalid Format', null));
+      .json(
+        errorJson(
+          'Authorization header is missing or invalid. Expected Bearer token',
+          ERROR_CODES.AUTH_HEADER_MISSING
+        )
+      );
     return;
   }
 
@@ -31,8 +36,13 @@ export const authMiddleware = (
     next();
   } catch (error) {
     res
-      .status(STATUS_CODES.FORBIDDEN_REQUEST)
-      .json(errorJson('Forbidden: Invalid or expired token', error));
+      .status(STATUS_CODES.UNAUTHORIZED)
+      .json(
+        errorJson(
+          'Unauthorized: Invalid or expired token',
+          ERROR_CODES.INVALID_TOKEN
+        )
+      );
   }
 };
 
@@ -41,7 +51,7 @@ export function authorizeRoles(allowedRoles: string[] = []) {
     if (!req.user) {
       res
         .status(STATUS_CODES.UNAUTHORIZED)
-        .json(errorJson('Unauthorized', null));
+        .json(errorJson('Unauthorized', ERROR_CODES.UNAUTHORIZED));
       return;
     }
 
@@ -55,6 +65,6 @@ export function authorizeRoles(allowedRoles: string[] = []) {
 
     res
       .status(STATUS_CODES.FORBIDDEN_REQUEST)
-      .json(errorJson('Forbidden: Access denied', null));
+      .json(errorJson('Forbidden: Access denied', ERROR_CODES.FORBIDDEN));
   };
 }

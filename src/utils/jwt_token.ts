@@ -1,4 +1,4 @@
-import jwt from 'jsonwebtoken';
+import jwt, { type SignOptions } from 'jsonwebtoken';
 import { ALGORITHM, SECRET_KEY } from './consts';
 import { TokenPayload } from './jwt_payload';
 
@@ -10,11 +10,14 @@ import { TokenPayload } from './jwt_payload';
  */
 export const createAccessToken = (
   data: TokenPayload,
-  expiresIn: string | number = '30m'
+  expiresIn: NonNullable<SignOptions['expiresIn']> = '30m'
 ): string => {
+  if (!SECRET_KEY) {
+    throw new Error('SECRET_KEY environment variable is required');
+  }
   return jwt.sign(data, SECRET_KEY, {
-    algorithm: ALGORITHM as jwt.Algorithm,
-    expiresIn: expiresIn as any,
+    algorithm: ALGORITHM,
+    expiresIn,
   });
 };
 
@@ -26,8 +29,11 @@ export const createAccessToken = (
  */
 export const verifyToken = (token: string): TokenPayload => {
   try {
+    if (!SECRET_KEY) {
+      throw new Error('SECRET_KEY environment variable is required');
+    }
     return jwt.verify(token, SECRET_KEY, {
-      algorithms: [ALGORITHM as jwt.Algorithm],
+      algorithms: [ALGORITHM],
     }) as TokenPayload;
   } catch (error) {
     throw new Error('Invalid token');

@@ -1,3 +1,5 @@
+import { ErrorCode } from './consts';
+
 export function successJson(message: string, result: any): Record<string, any> {
   return {
     success: true,
@@ -5,7 +7,10 @@ export function successJson(message: string, result: any): Record<string, any> {
     result: result,
   };
 }
-export function errorJson(message: string, error: any): Record<string, any> {
+export function errorJson(
+  message: string,
+  error: ErrorCode
+): Record<string, any> {
   return {
     success: false,
     message: message,
