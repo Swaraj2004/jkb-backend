@@ -1,8 +1,8 @@
 # Subject & Student Subject-Package Mapping API Documentation
 
-- **Route Source**: [src/routes/subjectRoutes.ts](file:///c:/Users/user/Desktop/jkb-backend/src/routes/subjectRoutes.ts)
-- **Controller Source**: [src/controllers/subjectController.ts](file:///c:/Users/user/Desktop/jkb-backend/src/controllers/subjectController.ts)
-- **Mount Point**: `/api/v3/admin` in [src/server.ts](file:///c:/Users/user/Desktop/jkb-backend/src/server.ts#L66)
+- **Route Source**: [src/routes/subjectRoutes.ts](../src/routes/subjectRoutes.ts)
+- **Controller Source**: [src/controllers/subjectController.ts](../src/controllers/subjectController.ts)
+- **Mount Point**: `/api/v3/admin` in [src/server.ts](../src/server.ts)
 - **Primary Database Models**: `Subject`, `SubjectProfessor`, `PackageSubject`, `StudentSubject`, `StudentPackage`, `StudentDetail`, `Fee`, `User`
 
 ---
@@ -94,7 +94,8 @@ Same shape as Get All Subjects but single record. Uses `include: { subjectProfes
 ```
 
 #### Error Responses
-- `404 Not Found`: `{ "success": false, "message": "Subject not found", "error": null }`
+- `404 Not Found`: `{ "success": false, "message": "Subject not found", "error": "subject_not_found" }`
+- `500 Server Error`: `{ "success": false, "message": "Failed to fetch subject", "error": "subject_fetch_failed" }`
 
 ---
 
@@ -122,7 +123,8 @@ Creates a `Subject` and maps multiple professor user IDs via `SubjectProfessor` 
   "result": "9a01c345-d221-46ab-89c0-ea7b4f591234"
 }
 ```
-- **Error (400 Bad Request)**: `{ "success": false, "message": "Name and Subject Fees are required", "error": null }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "name, subject_fees, and professor_user_ids are required", "error": "missing_required_fields" }`
+- **Error (500 Create Failure)**: `{ "success": false, "message": "Failed to create subject", "error": "subject_create_failed" }`
 
 ---
 
@@ -144,7 +146,9 @@ Updates `name` and `subject_fees`. Deletes all existing `SubjectProfessor` rows 
 }
 ```
 - **Response (200 OK)**: `{ "success": true, "message": "Subject updated successfully", "result": 1 }`
-- **Error (400 Bad Request)**: `{ "success": false, "message": "ID, Name, and Subject Fees are required", "error": null }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "id, name, subject_fees, and professor_user_ids are required", "error": "missing_required_fields" }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "Subject not found", "error": "subject_not_found" }`
+- **Error (500 Update Failure)**: `{ "success": false, "message": "Failed to update subject", "error": "subject_update_failed" }`
 
 ---
 
@@ -155,6 +159,8 @@ Cascades deletion of `SubjectProfessor`, `PackageSubject`, `StudentSubject`.
 - **Path**: `/api/v3/admin/subjects/:subject_id`
 - **Auth**: Required (`admin`, `super_admin`)
 - **Response (200 OK)**: `{ "success": true, "message": "Subject deleted successfully", "result": 1 }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "Subject not found", "error": "subject_not_found" }`
+- **Error (500 Delete Failure)**: `{ "success": false, "message": "Failed to delete subject", "error": "subject_delete_failed" }`
 
 ---
 
@@ -263,12 +269,12 @@ select: {
 ---
 
 ### 7. Get Student Subjects (`GET /student-subjects/:student_id`)
-Returns full `Subject` rows for a student by querying `Subject.studentSubjects.some({ student_id })`. Uses no `select` — returns full `Subject` model.
+Returns full `Subject` rows for a student by querying `Subject.studentSubjects.some({ student_id })`. Uses no `select` — returns full `Subject` model. For a student caller, the URL ID is ignored and the caller's own `StudentDetail.id` is resolved from the authenticated user; admin callers use the path ID.
 
 - **HTTP Method**: `GET`
 - **Path**: `/api/v3/admin/student-subjects/:student_id`
 - **Auth**: Required (`admin`, `student`, `super_admin`)
-- **Path Parameters**: `student_id` (string, required): `StudentDetail.id`.
+- **Path Parameters**: `student_id` (string, required): `StudentDetail.id` for admin callers. Student callers are scoped to their own record regardless of the supplied ID.
 
 #### Response (200 OK)
 ```json
@@ -296,7 +302,7 @@ Batch-updates student enrollments for the given year and recalculates fees.
 > Setting `student_fees = 0` is **intentional** when packages/subjects are synced. The admin must separately call `PUT /api/v3/admin/student-fees` to set a discounted fee.
 
 > [!WARNING]
-> If any payment exists for the student in that year, the update is blocked: `"Student has a payment related to it in this year."` Returns HTTP 500 (`UPDATE_FAILURE`).
+> If any payment exists for the student in that year, the update is blocked with `409 Conflict` (`"enrollment_locked_by_payment"`): `"Cannot update subjects or packages because payments already exist for this student in this year"`.
 
 - **HTTP Method**: `PUT`
 - **Path**: `/api/v3/admin/subject-package`
@@ -336,7 +342,109 @@ Batch-updates student enrollments for the given year and recalculates fees.
 ```
 
 #### Error Responses
-- `400 Bad Request`: `{ "success": false, "message": "Request body must be a non-empty array", "error": null }`
-- `400 Bad Request`: `{ "success": false, "message": "Student Detail with given student_id does not exist!", "error": null }`
-- `500 Update Failure`: `{ "success": false, "message": "Student has a payment related to it in this year.", "error": null }`
-- `500 Create Failure`: `{ "success": false, "message": "Failed to create Student Subject & Packages", "error": null }`
+- `400 Bad Request`: `{ "success": false, "message": "Request body must be a non-empty array", "error": "invalid_input" }`
+- `404 Not Found`: `{ "success": false, "message": "Student detail not found for the given student_id", "error": "student_not_found" }`
+- `409 Conflict`: `{ "success": false, "message": "Cannot update subjects or packages because payments already exist for this student in this year", "error": "enrollment_locked_by_payment" }`
+- `500 Create Failure`: `{ "success": false, "message": "Failed to update student subjects and packages", "error": "enrollment_update_failed" }`
+
+## Error codes returned by each endpoint
+
+Every error from these routes uses the same body. The frontend should match on `error`.
+
+```json
+{
+  "success": false,
+  "message": "Human readable message",
+  "error": "snake_case_code"
+}
+```
+
+Protected routes also return these before the handler runs:
+
+| HTTP | message | error |
+|---|---|---|
+| 401 | Authorization header is missing or invalid. Expected Bearer token | `auth_header_missing` |
+| 401 | Unauthorized: Invalid or expired token | `invalid_token` |
+| 401 | Unauthorized | `unauthorized` |
+| 403 | Forbidden: Access denied | `forbidden` |
+
+`super_admin` bypasses the role check. `forbidden` / "Forbidden: Access denied" is what the role middleware returns when the caller's role is not allowed on that route.
+
+All requests can also receive global transport errors: malformed JSON (`400 invalid_json`), oversized request bodies (`413 request_entity_too_large`), denied CORS origins (`403 cors_origin_denied`), and unexpected failures (`500 internal_server_error`). Unmatched URLs return `404 route_not_found`. These use the same envelope; see [README.md](./README.md).
+
+Handler-specific errors:
+
+### `GET /api/v3/admin/subjects/:subject_id`
+
+- **Auth**: Public
+
+| HTTP | message | error |
+|---|---|---|
+| 404 | Subject not found | `subject_not_found` |
+| 500 | Failed to fetch subject | `subject_fetch_failed` |
+
+### `GET /api/v3/admin/subjects`
+
+- **Auth**: Public
+
+| HTTP | message | error |
+|---|---|---|
+| 500 | Failed to fetch subjects | `subject_fetch_failed` |
+
+### `GET /api/v3/admin/subject-users`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | year must be a valid number | `invalid_year` |
+| 400 | subject_id query parameter is required | `missing_required_fields` |
+| 500 | Failed to fetch subject users | `subject_fetch_failed` |
+
+### `GET /api/v3/admin/student-subjects/:student_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 404 | Student record not found | `student_not_found` |
+| 500 | Failed to fetch student subjects | `subject_fetch_failed` |
+
+### `POST /api/v3/admin/subjects`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | name and subject_fees are required | `missing_required_fields` |
+| 500 | Failed to create subject | `subject_create_failed` |
+
+### `PUT /api/v3/admin/subjects`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | id, name, and subject_fees are required | `missing_required_fields` |
+| 404 | Subject not found | `subject_not_found` |
+| 500 | Failed to update subject | `subject_update_failed` |
+
+### `DELETE /api/v3/admin/subjects/:subject_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 404 | Subject not found | `subject_not_found` |
+| 500 | Failed to delete subject | `subject_delete_failed` |
+
+### `PUT /api/v3/admin/subject-package`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | Request body must be a non-empty array | `invalid_input` |
+| 404 | Student detail not found for the given student_id | `student_not_found` |
+| 409 | Cannot update subjects or packages because payments already exist for this student in this year | `enrollment_locked_by_payment` |
+| 500 | Failed to update student subjects and packages | `enrollment_update_failed` |

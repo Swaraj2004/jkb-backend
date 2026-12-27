@@ -1,8 +1,8 @@
 # Course Package & Academic Administration API Documentation
 
-- **Route Source**: [src/routes/coursePackageRoutes.ts](file:///c:/Users/user/Desktop/jkb-backend/src/routes/coursePackageRoutes.ts)
-- **Controller Source**: [src/controllers/coursePackageController.ts](file:///c:/Users/user/Desktop/jkb-backend/src/controllers/coursePackageController.ts)
-- **Mount Point**: `/api/v3/admin` in [src/server.ts](file:///c:/Users/user/Desktop/jkb-backend/src/server.ts#L59)
+- **Route Source**: [src/routes/coursePackageRoutes.ts](../src/routes/coursePackageRoutes.ts)
+- **Controller Source**: [src/controllers/coursePackageController.ts](../src/controllers/coursePackageController.ts)
+- **Mount Point**: `/api/v3/admin` in [src/server.ts](../src/server.ts)
 - **Primary Database Models**: `Package`, `PackageSubject`, `Subject`, `StudentPackage`, `StudentDetail`, `User`, `Batch`, `BatchProfessor`, `StudentBatch`, `Lecture`, `Attendance`
 
 ---
@@ -139,7 +139,8 @@ Uses `prismaClient.package.findUnique({ where: { id } })` — returns the **full
 ```
 
 #### Error Responses
-- `404 Not Found`: `{ "success": false, "message": "Course package not found", "error": null }`
+- `404 Not Found`: `{ "success": false, "message": "Course package not found", "error": "package_not_found" }`
+- `500 Server Error`: `{ "success": false, "message": "Failed to fetch course package", "error": "package_fetch_failed" }`
 
 ---
 
@@ -168,7 +169,7 @@ Creates a new course package and associates multiple subjects via `PackageSubjec
   "result": "c1f7a08b-0361-4df2-a3eb-b8c7e997fce5"
 }
 ```
-- **Error (500 Create Failure)**: `{ "success": false, "message": "Failed to Create Package", "error": null }`
+- **Error (500 Create Failure)**: `{ "success": false, "message": "Failed to create course package", "error": "package_create_failed" }`
 
 ---
 
@@ -193,7 +194,9 @@ Updates package name, fees, and syncs subject associations (delete + recreate `P
 }
 ```
 - **Response (200 OK)**: `{ "success": true, "message": "CoursePackage Updated Successfully!", "result": 1 }`
-- **Error (400 Bad Request)**: `{ "success": true, "message": "Course package id is required", "error": null }` *(note: controller returns `UPDATE_SUCCESS` code, not `BAD_REQUEST`, for missing id — this is a bug in the controller)*
+- **Error (400 Bad Request)**: `{ "success": false, "message": "Course package id is required", "error": "missing_required_fields" }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "Course package not found", "error": "package_not_found" }`
+- **Error (500 Update Failure)**: `{ "success": false, "message": "Failed to update course package", "error": "package_update_failed" }`
 
 ---
 
@@ -202,6 +205,8 @@ Updates package name, fees, and syncs subject associations (delete + recreate `P
 - **Path**: `/api/v3/admin/packages/:package_id`
 - **Auth**: Required (`admin`, `super_admin`)
 - **Response (200 OK)**: `{ "success": true, "message": "CoursePackage deleted Successfully!", "result": 1 }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "Course package not found", "error": "package_not_found" }`
+- **Error (500 Delete Failure)**: `{ "success": false, "message": "Failed to delete course package", "error": "package_delete_failed" }`
 
 ---
 
@@ -328,7 +333,7 @@ Uses `findUnique({ where: { user_id: student_id }, include: { studentPackages: {
 - **HTTP Method**: `GET`
 - **Path**: `/api/v3/admin/student-packages/:student_id`
 - **Auth**: Required (`admin`, `professor`, `student`, `super_admin`)
-- **Path Parameters**: `student_id` (string, required): `User.id`.
+- **Path Parameters**: `student_id` is the student's `User.id` (UUID), not `StudentDetail.id`. Students may request only their own `User.id`; administrators and professors may request any student ID.
 
 #### Response (200 OK)
 ```json
@@ -489,3 +494,121 @@ Lecture query selects `{ id, remark, total_count }` and zero-pads any missing en
   }
 }
 ```
+
+## Error codes returned by each endpoint
+
+Every error from these routes uses the same body. The frontend should match on `error`.
+
+```json
+{
+  "success": false,
+  "message": "Human readable message",
+  "error": "snake_case_code"
+}
+```
+
+Protected routes also return these before the handler runs:
+
+| HTTP | message | error |
+|---|---|---|
+| 401 | Authorization header is missing or invalid. Expected Bearer token | `auth_header_missing` |
+| 401 | Unauthorized: Invalid or expired token | `invalid_token` |
+| 401 | Unauthorized | `unauthorized` |
+| 403 | Forbidden: Access denied | `forbidden` |
+
+`super_admin` bypasses the role check. `forbidden` / "Forbidden: Access denied" is what the role middleware returns when the caller's role is not allowed on that route.
+
+All requests can also receive global transport errors: malformed JSON (`400 invalid_json`), oversized request bodies (`413 request_entity_too_large`), denied CORS origins (`403 cors_origin_denied`), and unexpected failures (`500 internal_server_error`). Unmatched URLs return `404 route_not_found`. These use the same envelope; see [README.md](./README.md).
+
+Handler-specific errors:
+
+### `GET /api/v3/admin/packages/:package_id`
+
+- **Auth**: Public
+
+| HTTP | message | error |
+|---|---|---|
+| 404 | Course package not found | `package_not_found` |
+| 500 | Failed to fetch course package | `package_fetch_failed` |
+
+### `GET /api/v3/admin/packages`
+
+- **Auth**: Public
+
+| HTTP | message | error |
+|---|---|---|
+| 500 | Failed to fetch course packages | `package_fetch_failed` |
+
+### `GET /api/v3/admin/package-users`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | year must be a valid number | `invalid_year` |
+| 400 | subject_package_id is required | `missing_required_fields` |
+| 500 | Failed to fetch users for this course package | `package_fetch_failed` |
+
+### `GET /api/v3/admin/student-packages/:student_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 403 | Forbidden: Students can only view their own packages | `forbidden` |
+| 404 | Student not found! | `student_not_found` |
+| 500 | Failed to fetch student packages | `package_fetch_failed` |
+
+### `POST /api/v3/admin/packages`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | package_name, package_fees, and subjects are required | `missing_required_fields` |
+| 500 | Failed to create course package | `package_create_failed` |
+
+### `PUT /api/v3/admin/packages`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | Course package id is required | `missing_required_fields` |
+| 404 | Course package not found | `package_not_found` |
+| 500 | Failed to update course package | `package_update_failed` |
+
+### `DELETE /api/v3/admin/packages/:package_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 404 | Course package not found | `package_not_found` |
+| 500 | Failed to delete course package | `package_delete_failed` |
+
+### `GET /api/v3/admin/professors`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 404 | Professors not found | `professor_not_found` |
+| 500 | Failed to fetch professors | `professor_fetch_failed` |
+
+### `GET /api/v3/admin/batches`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 500 | Failed to fetch batches | `batch_fetch_failed` |
+
+### `GET /api/v3/admin/batchDetails/:batch_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 404 | Batch not found | `batch_not_found` |
+| 500 | Failed to fetch batch details | `batch_fetch_failed` |

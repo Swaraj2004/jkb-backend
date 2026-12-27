@@ -1,8 +1,8 @@
 # Role Management API Documentation
 
-- **Route Source**: [src/routes/roleRoutes.ts](file:///c:/Users/user/Desktop/jkb-backend/src/routes/roleRoutes.ts)
-- **Controller Source**: [src/controllers/roleController.ts](file:///c:/Users/user/Desktop/jkb-backend/src/controllers/roleController.ts)
-- **Mount Point**: `/api/v3/auth` in [src/server.ts](file:///c:/Users/user/Desktop/jkb-backend/src/server.ts#L64)
+- **Route Source**: [src/routes/roleRoutes.ts](../src/routes/roleRoutes.ts)
+- **Controller Source**: [src/controllers/roleController.ts](../src/controllers/roleController.ts)
+- **Mount Point**: `/api/v3/auth` in [src/server.ts](../src/server.ts)
 - **Primary Database Models**: `Role`, `UserRole`
 
 ---
@@ -37,9 +37,9 @@ enum Roles {
 |---|---|---|---|---|
 | Get All Roles | `GET` | `/api/v3/auth/roles` | No | Public |
 | Get Role by ID | `GET` | `/api/v3/auth/roles/:role_id` | No | Public |
-| Create Role | `POST` | `/api/v3/auth/roles` | Yes | `admin`, `super_admin` |
-| Update Role | `PUT` | `/api/v3/auth/roles` | Yes | `admin`, `super_admin` |
-| Delete Role | `DELETE` | `/api/v3/auth/roles/:role_id` | Yes | `admin`, `super_admin` (Super Admin Protected) |
+| Create Role | `POST` | `/api/v3/auth/roles` | Not mounted | Handler exists; route is commented out |
+| Update Role | `PUT` | `/api/v3/auth/roles` | Not mounted | Handler exists; route is commented out |
+| Delete Role | `DELETE` | `/api/v3/auth/roles/:role_id` | Not mounted | Handler exists; route is commented out |
 
 ---
 
@@ -84,6 +84,7 @@ Retrieves all configured system roles.
   ]
 }
 ```
+- **Error (500 Server Error)**: `{ "success": false, "message": "Failed to fetch roles", "error": "role_fetch_failed" }`
 
 ---
 
@@ -92,7 +93,8 @@ Retrieves all configured system roles.
 - **Path**: `/api/v3/auth/roles/:role_id`
 - **Path Parameters**: `role_id` (string, required): UUID of the Role.
 - **Response (200 OK)**: Returns the single `Role` entity.
-- **Error (404 Not Found)**: `{ "success": false, "message": "Role not found", "error": null }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "Role not found", "error": "role_not_found" }`
+- **Error (500 Server Error)**: `{ "success": false, "message": "Failed to fetch role", "error": "role_fetch_failed" }`
 
 ---
 
@@ -101,11 +103,77 @@ Retrieves all configured system roles.
 - **Path**: `/api/v3/auth/roles`
 - **Request Body**: `{ "name": "student" }`
 - **Response (201 Created)**: `{ "success": true, "message": "Role created successfully", "result": "uuid" }`
+- **Error (409 Conflict)**: `{ "success": false, "message": "Role with this name already exists", "error": "role_already_exists" }`
+- **Error (500 Server Error)**: `{ "success": false, "message": "Failed to create role", "error": "role_create_failed" }`
 
 ---
 
 ### 4. Delete Role
 - **HTTP Method**: `DELETE`
 - **Path**: `/api/v3/auth/roles/:role_id`
-- **Protected Logic**: If `role.name === 'super_admin'`, deletion is aborted with `400 Bad Request` (`"Super admin cannot be deleted!"`).
+- **Protected Logic**: If `role.name === 'super_admin'`, deletion is aborted with `400 Bad Request` (`"Super admin role cannot be deleted"`, error code `"super_admin_protected"`).
 - **Response (200 OK)**: `{ "success": true, "message": "Role Deleted Successfully!", "result": 1 }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "Role not found", "error": "role_not_found" }`
+- **Error (500 Server Error)**: `{ "success": false, "message": "Failed to delete role", "error": "role_delete_failed" }`
+
+> Note: `POST /roles`, `PUT /roles`, and `DELETE /roles/:role_id` are currently commented out in [src/routes/roleRoutes.ts](../src/routes/roleRoutes.ts).
+
+## Error codes returned by each endpoint
+
+Every error from these routes uses the same body. The frontend should match on `error`.
+
+```json
+{
+  "success": false,
+  "message": "Human readable message",
+  "error": "snake_case_code"
+}
+```
+
+All requests can also receive global transport errors: malformed JSON (`400 invalid_json`), oversized request bodies (`413 request_entity_too_large`), denied CORS origins (`403 cors_origin_denied`), and unexpected failures (`500 internal_server_error`). Unmatched URLs return `404 route_not_found`. These use the same envelope; see [README.md](./README.md).
+
+Handler-specific errors:
+
+### `GET /api/v3/auth/roles`
+
+- **Auth**: Public
+
+| HTTP | message | error |
+|---|---|---|
+| 500 | Failed to fetch roles | `role_fetch_failed` |
+
+### `GET /api/v3/auth/roles/:role_id`
+
+- **Auth**: Public
+
+| HTTP | message | error |
+|---|---|---|
+| 404 | Role not found | `role_not_found` |
+| 500 | Failed to fetch role | `role_fetch_failed` |
+
+### Not mounted
+
+These handlers exist in `roleController.ts`, but the routes are commented out in `roleRoutes.ts`, so they are not reachable.
+
+#### `POST /api/v3/auth/roles`
+
+| HTTP | message | error |
+|---|---|---|
+| 409 | Role with this name already exists | `role_already_exists` |
+| 500 | Failed to create role | `role_create_failed` |
+
+#### `PUT /api/v3/auth/roles`
+
+| HTTP | message | error |
+|---|---|---|
+| 404 | Role not found | `role_not_found` |
+| 409 | Role with this name already exists | `role_already_exists` |
+| 500 | Failed to update role | `role_update_failed` |
+
+#### `DELETE /api/v3/auth/roles/:role_id`
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | Super admin role cannot be deleted | `super_admin_protected` |
+| 404 | Role not found | `role_not_found` |
+| 500 | Failed to delete role | `role_delete_failed` |

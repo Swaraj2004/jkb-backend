@@ -1,10 +1,10 @@
 # User Account & Student Registration API Documentation
 
-- **Route Source**: [src/routes/userRoutes.ts](file:///c:/Users/user/Desktop/jkb-backend/src/routes/userRoutes.ts)
-- **Controller Source**: [src/controllers/userController.ts](file:///c:/Users/user/Desktop/jkb-backend/src/controllers/userController.ts)
-- **Mount Point**: `/api/v3/auth/users` in [src/server.ts](file:///c:/Users/user/Desktop/jkb-backend/src/server.ts#L68)
+- **Route Source**: [src/routes/userRoutes.ts](../src/routes/userRoutes.ts)
+- **Controller Source**: [src/controllers/userController.ts](../src/controllers/userController.ts)
+- **Mount Point**: `/api/v3/auth/users` in [src/server.ts](../src/server.ts)
 - **Primary Database Models**: `User`, `UserRole`, `Role`, `StudentDetail`, `Fee`, `StudentSubject`, `StudentPackage`, `Subject`, `Package`
-- **Audit Logging**: Logs `USER_CREATED` and `USER_DELETED` via [logger_helper.ts](file:///c:/Users/user/Desktop/jkb-backend/src/logging/logger_helper.ts).
+- **Audit Logging**: Logs `USER_CREATED` and `USER_DELETED` via [logger_helper.ts](../src/logging/logger_helper.ts).
 
 ---
 
@@ -24,7 +24,7 @@ The User Management module manages user accounts (students, professors, administ
 | Self-Register Student Account | `POST` | `/api/v3/auth/users/student` | No (Public) | Anyone |
 | Atomic Full Student Registration | `POST` | `/api/v3/auth/users/students` | No (Public) | Anyone |
 | Update User Profile | `PUT` | `/api/v3/auth/users` | Yes | `admin`, `super_admin` |
-| Delete User Account | `DELETE` | `/api/v3/auth/users/:user_id` | Yes | `admin`, `super_admin` |
+| Delete User Account | `DELETE` | `/api/v3/auth/users/:user_id` | Yes | `super_admin` only |
 
 ---
 
@@ -304,8 +304,10 @@ Creates a new user account with a specified role. Uses `select: { id: true, emai
 }
 ```
 - **Response (201 Created)**: `{ "success": true, "message": "Record inserted Successfully", "result": "user_uuid" }`
-- **Error (400 Bad Request)**: `{ "success": false, "message": "Cannot create a new Super Admin", "error": null }`
-- **Error (500 Create Failure)**: `{ "success": false, "message": "User role not found", "error": null }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "Cannot create a new Super Admin user", "error": "super_admin_protected" }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "Role not found for the given role_id", "error": "role_not_found" }`
+- **Error (409 Conflict)**: `{ "success": false, "message": "A user with this email already exists", "error": "user_already_exists" }`
+- **Error (500 Create Failure)**: `{ "success": false, "message": "Failed to create user", "error": "user_create_failed" }`
 
 ---
 
@@ -326,6 +328,9 @@ Public registration for a student user account. Auto-assigns `student` role. Ret
 }
 ```
 - **Response (201 Created)**: `{ "success": true, "message": "Record inserted Successfully", "result": "new_user_uuid" }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "Student role not found in the system", "error": "role_not_found" }`
+- **Error (409 Conflict)**: `{ "success": false, "message": "A user with this email already exists", "error": "user_already_exists" }`
+- **Error (500 Create Failure)**: `{ "success": false, "message": "Failed to create student user", "error": "user_create_failed" }`
 
 ---
 
@@ -365,7 +370,11 @@ Creates `User`, assigns `student` role, creates `StudentDetail`, `StudentPackage
 }
 ```
 - **Response (201 Created)**: `{ "success": true, "message": "Record inserted Successfully", "result": "new_user_uuid" }`
-- **Error (400 Bad Request)**: `{ "success": false, "message": "studentDetail is required", "error": null }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "studentDetail is required", "error": "student_detail_required" }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "Invalid branch_id, package_id, or subject_id provided", "error": "invalid_foreign_key" }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "Student role not found in the system", "error": "role_not_found" }`
+- **Error (409 Conflict)**: `{ "success": false, "message": "A user with this email already exists", "error": "user_already_exists" }`
+- **Error (500 Create Failure)**: `{ "success": false, "message": "Failed to create user and student details", "error": "user_create_failed" }`
 
 ---
 
@@ -385,7 +394,10 @@ Updates user fields. Password is re-hashed if provided. Fields `id`, `created_at
 }
 ```
 - **Response (200 OK)**: `{ "success": true, "message": "Record Updated Successfully", "result": 1 }`
-- **Error (400 Bad Request)**: `{ "success": false, "message": "User identifier missing", "error": "Provide either ID or Email" }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "User identifier is missing. Provide either id or email", "error": "user_identifier_missing" }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "User not found", "error": "user_not_found" }`
+- **Error (409 Conflict)**: `{ "success": false, "message": "A user with this email already exists", "error": "user_already_exists" }`
+- **Error (500 Update Failure)**: `{ "success": false, "message": "Failed to update user", "error": "user_update_failed" }`
 
 ---
 
@@ -394,6 +406,110 @@ Deletes user and logs `USER_DELETED` audit event with IP address.
 
 - **HTTP Method**: `DELETE`
 - **Path**: `/api/v3/auth/users/:user_id`
-- **Auth**: Required (`admin`, `super_admin`)
+- **Auth**: Required (`super_admin` only; enforced by `authorizeRoles()` with no other allowed roles)
 - **Response (200 OK)**: `{ "success": true, "message": "Record deleted Successfully", "result": 1 }`
-- **Error (500 Delete Failure)**: `{ "success": false, "message": "Failed to delete user", "error": null }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "User not found", "error": "user_not_found" }`
+- **Error (500 Delete Failure)**: `{ "success": false, "message": "Failed to delete user", "error": "user_delete_failed" }`
+
+## Error codes returned by each endpoint
+
+Every error from these routes uses the same body. The frontend should match on `error`.
+
+```json
+{
+  "success": false,
+  "message": "Human readable message",
+  "error": "snake_case_code"
+}
+```
+
+Protected routes also return these before the handler runs:
+
+| HTTP | message | error |
+|---|---|---|
+| 401 | Authorization header is missing or invalid. Expected Bearer token | `auth_header_missing` |
+| 401 | Unauthorized: Invalid or expired token | `invalid_token` |
+| 401 | Unauthorized | `unauthorized` |
+| 403 | Forbidden: Access denied | `forbidden` |
+
+`super_admin` bypasses the role check. `forbidden` / "Forbidden: Access denied" is what the role middleware returns when the caller's role is not allowed on that route.
+
+All requests can also receive global transport errors: malformed JSON (`400 invalid_json`), oversized request bodies (`413 request_entity_too_large`), denied CORS origins (`403 cors_origin_denied`), and unexpected failures (`500 internal_server_error`). Unmatched URLs return `404 route_not_found`. These use the same envelope; see [README.md](./README.md).
+
+Handler-specific errors:
+
+### `GET /api/v3/auth/users/:user_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 401 | Authentication required | `unauthorized` |
+| 403 | Forbidden: Students can only view their own profile | `forbidden` |
+| 404 | User not found | `user_not_found` |
+| 500 | Failed to fetch user by ID | `user_fetch_failed` |
+
+### `GET /api/v3/auth/users`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | A valid year query parameter is required, e.g., ?year=2025 | `invalid_year` |
+| 500 | Failed to fetch users | `user_fetch_failed` |
+
+### `POST /api/v3/auth/users`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | email, password, and role_id are required | `missing_required_fields` |
+| 400 | Cannot create a new Super Admin user | `super_admin_protected` |
+| 404 | Role not found for the given role_id | `role_not_found` |
+| 409 | A user with this email already exists | `user_already_exists` |
+| 500 | Failed to create user | `user_create_failed` |
+
+### `POST /api/v3/auth/users/student`
+
+- **Auth**: Public
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | email and password are required | `missing_required_fields` |
+| 404 | Student role not found in the system | `role_not_found` |
+| 409 | A user with this email already exists | `user_already_exists` |
+| 500 | Failed to create student user | `user_create_failed` |
+
+### `POST /api/v3/auth/users/students`
+
+- **Auth**: Public
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | email and password are required | `missing_required_fields` |
+| 400 | Invalid branch_id, package_id, or subject_id provided | `invalid_foreign_key` |
+| 400 | studentDetail is required | `student_detail_required` |
+| 404 | Student role not found in the system | `role_not_found` |
+| 409 | A user with this email already exists | `user_already_exists` |
+| 500 | Failed to create user and student details | `user_create_failed` |
+
+### `DELETE /api/v3/auth/users/:user_id`
+
+- **Auth**: Required; only `super_admin` is allowed. Other authenticated roles receive `403 forbidden`.
+
+| HTTP | message | error |
+|---|---|---|
+| 404 | User not found | `user_not_found` |
+| 500 | Failed to delete user | `user_delete_failed` |
+
+### `PUT /api/v3/auth/users`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | User identifier is missing. Provide either id or email | `user_identifier_missing` |
+| 404 | User not found | `user_not_found` |
+| 409 | A user with this email already exists | `user_already_exists` |
+| 500 | Failed to update user | `user_update_failed` |

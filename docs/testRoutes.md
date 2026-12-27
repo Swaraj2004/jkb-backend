@@ -1,8 +1,8 @@
 # Online Examination, Questions & MCQ Submission Lifecycle API Documentation
 
-- **Route Source**: [src/routes/testRoutes.ts](file:///c:/Users/user/Desktop/jkb-backend/src/routes/testRoutes.ts)
-- **Controller Source**: [src/controllers/testController.ts](file:///c:/Users/user/Desktop/jkb-backend/src/controllers/testController.ts)
-- **Mount Point**: `/api/v3/` in [src/server.ts](file:///c:/Users/user/Desktop/jkb-backend/src/server.ts#L67)
+- **Route Source**: [src/routes/testRoutes.ts](../src/routes/testRoutes.ts)
+- **Controller Source**: [src/controllers/testController.ts](../src/controllers/testController.ts)
+- **Mount Point**: `/api/v3/` in [src/server.ts](../src/server.ts)
 - **Primary Database Models**: `Test`, `TestQuestion`, `QuestionOption`, `TestSubmission`, `TestSubmissionAnswer`, `Subject`, `User`
 - **Cache Layer**: Redis (`redisClient`) for instant high-concurrency test status validation.
 
@@ -46,14 +46,16 @@ stateDiagram-v2
 | Finalize & Submit Test | `POST` | `/api/v3/test/submit/:test_submission_id` | `admin`, `professor`, `student`, `super_admin` |
 | Get Student Score | `GET` | `/api/v3/test/score` | `admin`, `professor`, `student`, `super_admin` |
 
+Professors are restricted to tests they created when listing tests, reading status/questions/submissions, or mutating tests and questions. Students are restricted to their own submissions and scores, but the current implementation does not check subject enrollment before exposing non-scheduled test listings, test status, or question text/options; see the audit limitations.
+
 ---
 
 ## 📡 Endpoint Specifications
 
 ### 1. Get Subject Tests (`GET /subject/tests`)
-Returns all tests for a subject that are NOT `Scheduled`. Includes the user's own submission data.
+Returns all tests for a subject that are NOT `Scheduled`. Includes submission data for the requested user; student requests are always scoped to the authenticated student.
 
-- **Query Parameters**: `subject_id` (required), `user_id` (required).
+- **Query Parameters**: `subject_id` (required); `user_id` is required for admin/professor callers and ignored for students, whose authenticated user ID is used.
 
 #### Prisma Select Clause
 ```typescript
@@ -135,8 +137,10 @@ Professor ID is extracted from JWT `req.user.user_id` (passed as `professorId`).
 }
 ```
 - **Response (201 Created)**: `{ "success": true, "message": "Test created Succesfully", "result": "890e3845-f09b-4328-89c0-ec7b4f590011" }`
-- **Error (400 Bad Request)**: `{ "success": false, "message": "Request Body not complete.", "error": null }`
-- **Error (400 Bad Request)**: `{ "success": false, "message": "Start time cannot be in the past.", "error": null }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "title and subject_id are required", "error": "missing_required_fields" }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "Invalid start_time format", "error": "test_invalid_start_time" }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "start_time cannot be in the past", "error": "test_start_time_past" }`
+- **Error (500 Create Failure)**: `{ "success": false, "message": "Failed to create test", "error": "test_create_failed" }`
 
 ---
 
@@ -322,10 +326,15 @@ Validates test is `InProgress` and within time window. Upserts answers via delet
 }
 ```
 - **Response (200 OK)**: `{ "success": true, "message": "Test Submission Saved Succesfully!", "result": "test_submission_uuid" }`
-- **Error (400 Update Failure)**: `{ "success": false, "message": "Test has not started yet.", "error": null }`
-- **Error (400 Update Failure)**: `{ "success": false, "message": "Test is ended, time is over.", "error": null }`
-- **Error (400 Update Failure)**: `{ "success": false, "message": "Test is not in progress.", "error": null }`
-- **Error (400 Update Failure)**: `{ "success": false, "message": "Submission is already finalized.", "error": null }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "test_id, user_id, and answer array are required", "error": "missing_required_fields" }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "Test start timestamp is missing", "error": "test_timestamp_missing" }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "Test has not started yet", "error": "test_not_started" }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "Test has ended; time is over", "error": "test_time_over" }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "Test is not in progress", "error": "test_not_in_progress" }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "Test not found for the given test_id", "error": "test_not_found" }`
+- **Error (409 Conflict)**: `{ "success": false, "message": "Multiple submissions found for this user and test", "error": "duplicate_submission" }`
+- **Error (409 Conflict)**: `{ "success": false, "message": "Submission has already been finalized", "error": "submission_already_finalized" }`
+- **Error (500 Update Failure)**: `{ "success": false, "message": "Failed to save test submission", "error": "submission_save_failed" }`
 
 ---
 
@@ -333,7 +342,8 @@ Validates test is `InProgress` and within time window. Upserts answers via delet
 Locks submission, computes score via Set equality, and sets `is_submitted = true`.
 
 - **Response (200 OK)**: `{ "success": true, "message": "Test Submission Ended Succesfully!", "result": 1 }`
-- **Error (404 Select Failure)**: `{ "success": false, "message": "No submission of the student found.", "error": null }`
+- **Error (404 Select Failure)**: `{ "success": false, "message": "Test submission not found", "error": "submission_not_found" }`
+- **Error (500 Update Failure)**: `{ "success": false, "message": "Failed to finalize test submission", "error": "submission_submit_failed" }`
 
 ---
 
@@ -356,5 +366,225 @@ prismaClient.testSubmission.findUnique({
   "result": "18.00"
 }
 ```
-- **Error (400 Bad Request)**: `{ "success": false, "message": "Students can only view their own scores.", "error": null }`
-- **Error (400 Bad Request)**: `{ "success": false, "message": "Test submission not found.", "error": null }`
+- **Error (400 Bad Request)**: `{ "success": false, "message": "test_submission_id query parameter is required", "error": "missing_required_fields" }`
+- **Error (403 Forbidden)**: `{ "success": false, "message": "Forbidden: Students can only view their own scores", "error": "forbidden" }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "Test submission not found", "error": "submission_not_found" }`
+- **Error (500 Server Error)**: `{ "success": false, "message": "Failed to fetch user score", "error": "submission_fetch_failed" }`
+
+## Error codes returned by each endpoint
+
+Every error from these routes uses the same body. The frontend should match on `error`.
+
+```json
+{
+  "success": false,
+  "message": "Human readable message",
+  "error": "snake_case_code"
+}
+```
+
+Protected routes also return these before the handler runs:
+
+| HTTP | message | error |
+|---|---|---|
+| 401 | Authorization header is missing or invalid. Expected Bearer token | `auth_header_missing` |
+| 401 | Unauthorized: Invalid or expired token | `invalid_token` |
+| 401 | Unauthorized | `unauthorized` |
+| 403 | Forbidden: Access denied | `forbidden` |
+
+`super_admin` bypasses the role check. `forbidden` / "Forbidden: Access denied" is what the role middleware returns when the caller's role is not allowed on that route.
+
+All requests can also receive global transport errors: malformed JSON (`400 invalid_json`), oversized request bodies (`413 request_entity_too_large`), denied CORS origins (`403 cors_origin_denied`), and unexpected failures (`500 internal_server_error`). Unmatched URLs return `404 route_not_found`. These use the same envelope; see [README.md](./README.md).
+
+Handler-specific errors:
+
+### `GET /api/v3/subject/tests`
+
+- **Auth**: Protected
+- **Query Parameters**: `subject_id` is required. `user_id` is required for admin/professor callers; student callers are scoped to their authenticated user ID and may omit it.
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | subject_id and user_id query parameters are required (user_id required for admin/professor callers) | `missing_required_fields` |
+| 404 | No tests found for the given subject_id | `test_not_found` |
+| 500 | Failed to fetch subject tests | `test_fetch_failed` |
+
+### `GET /api/v3/professor/tests`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | professor_id query parameter is required | `missing_required_fields` |
+| 403 | Forbidden: you are not allowed to access another professor's tests | `forbidden` |
+| 404 | No tests found for the given professor_id | `test_not_found` |
+| 500 | Failed to fetch tests | `test_fetch_failed` |
+
+### `GET /api/v3/professor/test/status/:test_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | test_id is required | `missing_required_fields` |
+| 403 | Forbidden: test does not belong to you | `forbidden` |
+| 404 | Test not found | `test_not_found` |
+| 500 | Failed to fetch test status | `test_fetch_failed` |
+
+### `POST /api/v3/professor/test`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | title and subject_id are required | `missing_required_fields` |
+| 400 | Invalid start_time format | `test_invalid_start_time` |
+| 400 | start_time cannot be in the past | `test_start_time_past` |
+| 500 | Failed to create test | `test_create_failed` |
+
+### `PUT /api/v3/professor/test/:test_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | test_id is required | `missing_required_fields` |
+| 400 | Invalid start_time format | `test_invalid_start_time` |
+| 400 | Invalid test_status. Must be one of: Scheduled, InProgress, Completed | `test_invalid_status` |
+| 400 | start_time cannot be in the past | `test_start_time_past` |
+| 403 | Forbidden: test does not belong to you | `forbidden` |
+| 404 | Test not found | `test_not_found` |
+| 500 | Failed to update test | `test_update_failed` |
+
+### `PUT /api/v3/professor/test/start/:test_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | test_id is required | `missing_required_fields` |
+| 403 | Forbidden: test does not belong to you | `forbidden` |
+| 404 | Test not found | `test_not_found` |
+| 500 | Failed to start test | `test_update_failed` |
+
+### `PUT /api/v3/professor/test/end/:test_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | test_id is required | `missing_required_fields` |
+| 403 | Forbidden: test does not belong to you | `forbidden` |
+| 404 | Test not found | `test_not_found` |
+| 500 | Failed to end test | `test_update_failed` |
+
+### `DELETE /api/v3/professor/tests/:test_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | test_id is required | `missing_required_fields` |
+| 403 | Forbidden: test does not belong to you | `forbidden` |
+| 404 | Test not found | `test_not_found` |
+| 500 | Failed to delete test | `test_delete_failed` |
+
+### `GET /api/v3/test/:test_id/questions`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | test_id is required | `missing_required_fields` |
+| 403 | Forbidden: test does not belong to you | `forbidden` |
+| 404 | No questions found for the given test_id | `question_not_found` |
+| 500 | Failed to fetch test questions | `question_fetch_failed` |
+
+### `POST /api/v3/test/questions`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 403 | Forbidden: test does not belong to you | `forbidden` |
+| 400 | test_id, question_text, and options array are required | `missing_required_fields` |
+| 400 | options must contain option_text and boolean is_correct | `invalid_input` |
+| 400 | question_marks must be a valid number | `invalid_input` |
+| 500 | Failed to create question | `question_create_failed` |
+
+### `PUT /api/v3/test/questions/:question_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 403 | Forbidden: test does not belong to you | `forbidden` |
+| 400 | options must be an array of valid option objects | `invalid_input` |
+| 400 | question_marks must be a valid number | `invalid_input` |
+| 400 | question_id is required | `missing_required_fields` |
+| 404 | Question not found | `question_not_found` |
+| 500 | Failed to update question | `question_update_failed` |
+
+### `DELETE /api/v3/test/questions/:question_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 403 | Forbidden: test does not belong to you | `forbidden` |
+| 400 | question_id is required | `missing_required_fields` |
+| 404 | Question not found | `question_not_found` |
+| 500 | Failed to delete question | `question_delete_failed` |
+
+### `GET /api/v3/test/:test_id/submissions`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | test_id is required in URL params | `missing_required_fields` |
+| 403 | Forbidden: test does not belong to you | `forbidden` |
+| 500 | Failed to fetch test submissions | `submission_fetch_failed` |
+
+### `POST /api/v3/test/save`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | test_id, user_id, and answer array are required | `missing_required_fields` |
+| 403 | Forbidden: Students can only save their own submissions | `forbidden` |
+| 400 | Test is not in progress | `test_not_in_progress` |
+| 400 | Test has not started yet | `test_not_started` |
+| 400 | Test has ended; time is over | `test_time_over` |
+| 400 | Test start timestamp is missing | `test_timestamp_missing` |
+| 404 | Test not found for the given test_id | `test_not_found` |
+| 409 | Multiple submissions found for this user and test | `duplicate_submission` |
+| 409 | Submission has already been finalized | `submission_already_finalized` |
+| 500 | Failed to save test submission | `submission_save_failed` |
+
+### `POST /api/v3/test/submit/:test_submission_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | test_submission_id is required | `missing_required_fields` |
+| 403 | Forbidden: Students can only submit their own submissions | `forbidden` |
+| 404 | Test submission not found | `submission_not_found` |
+| 500 | Failed to finalize test submission | `submission_submit_failed` |
+
+### `GET /api/v3/test/score`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | test_submission_id query parameter is required | `missing_required_fields` |
+| 403 | Forbidden: Students can only view their own scores | `forbidden` |
+| 404 | Test submission not found | `submission_not_found` |
+| 500 | Failed to fetch user score | `submission_fetch_failed` |
+
+## Access-control policy questions
+
+The current implementation permits student callers to request any test status or question set by ID and does not verify enrollment before listing non-scheduled tests. Question responses omit correct-answer flags. Enrollment and release rules were not added because the intended student eligibility policy is not specified.

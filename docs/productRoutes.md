@@ -1,8 +1,8 @@
 # Products Sample API Documentation
 
-- **Route Source**: [src/routes/productRoutes.ts](file:///c:/Users/user/Desktop/jkb-backend/src/routes/productRoutes.ts)
-- **Controller Source**: [src/controllers/batchController.ts](file:///c:/Users/user/Desktop/jkb-backend/src/controllers/batchController.ts#L6)
-- **Mount Point**: `/api/v3/api/products` in [src/server.ts](file:///c:/Users/user/Desktop/jkb-backend/src/server.ts#L62)
+- **Route Source**: [src/routes/productRoutes.ts](../src/routes/productRoutes.ts)
+- **Controller Source**: [src/controllers/batchController.ts](../src/controllers/batchController.ts)
+- **Mount Point**: `/api/v3/api/products` in [src/server.ts](../src/server.ts)
 
 ---
 
@@ -33,3 +33,7 @@ Returns a static mockup array of sample inventory products.
   }
 ]
 ```
+
+## Error codes returned by each endpoint
+
+`GET /api/v3/api/products/` returns a static JSON array. It does not use `success` / `message` / `error`, and its handler has no endpoint-specific error response. Global transport failures before or outside the handler use the standard envelope described in [README.md](./README.md).

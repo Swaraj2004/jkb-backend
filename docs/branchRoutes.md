@@ -1,8 +1,8 @@
 # Branch Management API Documentation
 
-- **Route Source**: [src/routes/branchRoutes.ts](file:///c:/Users/user/Desktop/jkb-backend/src/routes/branchRoutes.ts)
-- **Controller Source**: [src/controllers/branchController.ts](file:///c:/Users/user/Desktop/jkb-backend/src/controllers/branchController.ts)
-- **Mount Point**: `/api/v3/admin/branches` in [src/server.ts](file:///c:/Users/user/Desktop/jkb-backend/src/server.ts#L58)
+- **Route Source**: [src/routes/branchRoutes.ts](../src/routes/branchRoutes.ts)
+- **Controller Source**: [src/controllers/branchController.ts](../src/controllers/branchController.ts)
+- **Mount Point**: `/api/v3/admin/branches` in [src/server.ts](../src/server.ts)
 - **Primary Database Model**: `Branch`
 
 ---
@@ -92,9 +92,10 @@ Retrieves details for a single branch.
 {
   "success": false,
   "message": "Branch not found",
-  "error": null
+  "error": "branch_not_found"
 }
 ```
+- **Error (500 Server Error)**: `{ "success": false, "message": "Failed to fetch branch", "error": "branch_fetch_failed" }`
 
 ---
 
@@ -123,10 +124,11 @@ Creates a new branch record.
 ```json
 {
   "success": false,
-  "message": "Name is required",
-  "error": null
+  "message": "Branch name is required",
+  "error": "missing_required_fields"
 }
 ```
+- **Error (500 Create Failure)**: `{ "success": false, "message": "Failed to create branch", "error": "branch_create_failed" }`
 
 ---
 
@@ -153,6 +155,9 @@ Modifies the name of an existing branch.
   "result": 1
 }
 ```
+- **Error (400 Bad Request)**: `{ "success": false, "message": "Branch name is required", "error": "missing_required_fields" }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "Branch not found", "error": "branch_not_found" }`
+- **Error (500 Update Failure)**: `{ "success": false, "message": "Failed to update branch", "error": "branch_update_failed" }`
 
 ---
 
@@ -173,3 +178,77 @@ Removes a branch by ID.
   "result": 1
 }
 ```
+- **Error (404 Not Found)**: `{ "success": false, "message": "Branch not found", "error": "branch_not_found" }`
+- **Error (500 Delete Failure)**: `{ "success": false, "message": "Failed to delete branch", "error": "branch_delete_failed" }`
+
+## Error codes returned by each endpoint
+
+Every error from these routes uses the same body. The frontend should match on `error`.
+
+```json
+{
+  "success": false,
+  "message": "Human readable message",
+  "error": "snake_case_code"
+}
+```
+
+Protected routes also return these before the handler runs:
+
+| HTTP | message | error |
+|---|---|---|
+| 401 | Authorization header is missing or invalid. Expected Bearer token | `auth_header_missing` |
+| 401 | Unauthorized: Invalid or expired token | `invalid_token` |
+| 401 | Unauthorized | `unauthorized` |
+| 403 | Forbidden: Access denied | `forbidden` |
+
+`super_admin` bypasses the role check. `forbidden` / "Forbidden: Access denied" is what the role middleware returns when the caller's role is not allowed on that route.
+
+All requests can also receive global transport errors: malformed JSON (`400 invalid_json`), oversized request bodies (`413 request_entity_too_large`), denied CORS origins (`403 cors_origin_denied`), and unexpected failures (`500 internal_server_error`). Unmatched URLs return `404 route_not_found`. These use the same envelope; see [README.md](./README.md).
+
+Handler-specific errors:
+
+### `GET /api/v3/admin/branches/:branch_id`
+
+- **Auth**: Public
+
+| HTTP | message | error |
+|---|---|---|
+| 404 | Branch not found | `branch_not_found` |
+| 500 | Failed to fetch branch | `branch_fetch_failed` |
+
+### `GET /api/v3/admin/branches`
+
+- **Auth**: Public
+
+| HTTP | message | error |
+|---|---|---|
+| 500 | Failed to fetch branches | `branch_fetch_failed` |
+
+### `POST /api/v3/admin/branches`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | Branch name is required | `missing_required_fields` |
+| 500 | Failed to create branch | `branch_create_failed` |
+
+### `PUT /api/v3/admin/branches/:branch_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | Branch name is required | `missing_required_fields` |
+| 404 | Branch not found | `branch_not_found` |
+| 500 | Failed to update branch | `branch_update_failed` |
+
+### `DELETE /api/v3/admin/branches/:branch_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 404 | Branch not found | `branch_not_found` |
+| 500 | Failed to delete branch | `branch_delete_failed` |

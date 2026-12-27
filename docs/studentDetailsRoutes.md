@@ -1,8 +1,8 @@
 # Student Profile & Academic Details Management API Documentation
 
-- **Route Source**: [src/routes/studentDetailsRoutes.ts](file:///c:/Users/user/Desktop/jkb-backend/src/routes/studentDetailsRoutes.ts)
-- **Controller Source**: [src/controllers/studentDetailsController.ts](file:///c:/Users/user/Desktop/jkb-backend/src/controllers/studentDetailsController.ts)
-- **Mount Point**: `/api/v3/student-details` in [src/server.ts](file:///c:/Users/user/Desktop/jkb-backend/src/server.ts#L65)
+- **Route Source**: [src/routes/studentDetailsRoutes.ts](../src/routes/studentDetailsRoutes.ts)
+- **Controller Source**: [src/controllers/studentDetailsController.ts](../src/controllers/studentDetailsController.ts)
+- **Mount Point**: `/api/v3/student-details` in [src/server.ts](../src/server.ts)
 - **Primary Database Models**: `StudentDetail`, `User`, `Branch`, `Fee`, `StudentSubject`, `StudentPackage`, `Subject`, `Package`
 
 ---
@@ -16,9 +16,10 @@ The Student Details module manages student profiles including competitive test e
 ## 🔐 Access Control & Security Rules
 
 1. **Student Self-Access Only**:
-   - When calling `GET /api/v3/student-details/:student_id`, if `req.user.role_name === 'student'`, the route enforces `student_id === req.user.user_id`. Attempting to view another student's profile returns `401 Unauthorized`.
+   - When calling `GET /api/v3/student-details/:student_id`, if `req.user.role_name === 'student'`, the route enforces `student_id === req.user.user_id`. Attempting to view another student's profile returns `403 Forbidden` (`"forbidden"`).
+   - When calling `PUT /api/v3/student-details`, students can only update their own record (`403 Forbidden`, `"forbidden"`).
 2. **Fee Tampering Prevention**:
-   - In `PUT /api/v3/student-details`, students (`STUDENT_ROLE`) cannot modify `student_fees`. If `student_fees > 0` is present in the body for a student, returns `400 Bad Request`: `"Student can't edit student_fees!"`.
+   - In `PUT /api/v3/student-details`, students (`STUDENT_ROLE`) cannot modify `student_fees`. If `student_fees > 0` is present in the body for a student, returns `403 Forbidden` (`"student_fee_edit_forbidden"`): `"Forbidden: Students cannot edit student_fees"`.
 
 ---
 
@@ -64,7 +65,8 @@ Uses `prismaClient.studentDetail.findUnique({ where: { user_id: studentId } })` 
 ```
 
 #### Error Responses
-- `404 Not Found`: `{ "success": false, "message": "Student record not found", "error": null }`
+- `404 Not Found`: `{ "success": false, "message": "Student record not found", "error": "student_not_found" }`
+- `500 Server Error`: `{ "success": false, "message": "Failed to fetch student record", "error": "student_fetch_failed" }`
 
 ---
 
@@ -154,7 +156,9 @@ The response returns `newStudentDetail.id` — which is the `StudentDetail.id` (
 ```
 
 #### Error Responses
-- `500 Create Failure`: `{ "success": false, "message": "Error creating student record", "error": null }`
+- `400 Bad Request`: `{ "success": false, "message": "Invalid student_id, branch_id, package_id, or subject_id provided", "error": "invalid_foreign_key" }`
+- `409 Conflict`: `{ "success": false, "message": "Student details already exist for this student_id", "error": "student_already_exists" }`
+- `500 Create Failure`: `{ "success": false, "message": "Failed to create student record", "error": "student_create_failed" }`
 
 ---
 
@@ -175,8 +179,9 @@ Updates editable fields. Runs inside a `$transaction`. Does NOT update fee/packa
 }
 ```
 - **Response (200 OK)**: `{ "success": true, "message": "Record Updated Successfully", "result": 1 }`
-- **Error (400 Bad Request)**: `{ "success": false, "message": "Student can't edit student_fees!", "error": null }`
-- **Error (400 Bad Request)**: `{ "success": false, "message": "Student Detail does not exist!", "error": null }`
+- **Error (403 Forbidden)**: `{ "success": false, "message": "Forbidden: Students cannot edit student_fees", "error": "student_fee_edit_forbidden" }`
+- **Error (404 Not Found)**: `{ "success": false, "message": "Student detail not found", "error": "student_not_found" }`
+- **Error (500 Update Failure)**: `{ "success": false, "message": "Failed to update student record", "error": "student_update_failed" }`
 
 ---
 
@@ -196,3 +201,83 @@ Deletes `StudentDetail` by `user_id`. Response returns the deleted record's `Stu
   "result": "90e0c034-7123-49aa-9ef1-5a0248bf9199"
 }
 ```
+
+#### Error Responses
+- `404 Not Found`: `{ "success": false, "message": "Student record not found", "error": "student_not_found" }`
+- `500 Delete Failure`: `{ "success": false, "message": "Failed to delete student record", "error": "student_delete_failed" }`
+
+## Error codes returned by each endpoint
+
+Every error from these routes uses the same body. The frontend should match on `error`.
+
+```json
+{
+  "success": false,
+  "message": "Human readable message",
+  "error": "snake_case_code"
+}
+```
+
+Protected routes also return these before the handler runs:
+
+| HTTP | message | error |
+|---|---|---|
+| 401 | Authorization header is missing or invalid. Expected Bearer token | `auth_header_missing` |
+| 401 | Unauthorized: Invalid or expired token | `invalid_token` |
+| 401 | Unauthorized | `unauthorized` |
+| 403 | Forbidden: Access denied | `forbidden` |
+
+`super_admin` bypasses the role check. `forbidden` / "Forbidden: Access denied" is what the role middleware returns when the caller's role is not allowed on that route.
+
+All requests can also receive global transport errors: malformed JSON (`400 invalid_json`), oversized request bodies (`413 request_entity_too_large`), denied CORS origins (`403 cors_origin_denied`), and unexpected failures (`500 internal_server_error`). Unmatched URLs return `404 route_not_found`. These use the same envelope; see [README.md](./README.md).
+
+Handler-specific errors:
+
+### `GET /api/v3/student-details/:student_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 403 | Forbidden: Students can only view their own student details | `forbidden` |
+| 404 | Student record not found | `student_not_found` |
+| 500 | Failed to fetch student record | `student_fetch_failed` |
+
+### `GET /api/v3/student-details`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 500 | Failed to fetch student records | `student_fetch_failed` |
+
+### `POST /api/v3/student-details`
+
+- **Auth**: Public
+
+| HTTP | message | error |
+|---|---|---|
+| 400 | student_id is required | `missing_required_fields` |
+| 400 | Invalid student_id, branch_id, package_id, or subject_id provided | `invalid_foreign_key` |
+| 409 | Student details already exist for this student_id | `student_already_exists` |
+| 500 | Failed to create student record | `student_create_failed` |
+
+### `PUT /api/v3/student-details`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 403 | Forbidden: Students can only edit their own student details | `forbidden` |
+| 403 | Forbidden: Students cannot edit student_fees | `student_fee_edit_forbidden` |
+| 404 | Student detail not found | `student_not_found` |
+| 500 | Failed to update student record | `student_update_failed` |
+
+### `DELETE /api/v3/student-details/:student_id`
+
+- **Auth**: Protected
+
+| HTTP | message | error |
+|---|---|---|
+| 404 | Student record not found | `student_not_found` |
+| 500 | Failed to delete student record | `student_delete_failed` |

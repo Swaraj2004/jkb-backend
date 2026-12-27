@@ -32,7 +32,8 @@ Create a `.env` file in the root directory and add the following:
 ```ini
 DATABASE_URL="postgresql://user:password@localhost:5432/dbname"
 ALGORITHM="HS256"
-SECRET_KEY="your_secret_key"
+# Generate a unique secret with: openssl rand -base64 32
+SECRET_KEY="replace-with-a-unique-random-secret"
 PORT=3000
 FROM_EMAIL=dummy@gmail.com
 GMAIL_APP_PASSWORD=dummy
@@ -47,10 +48,10 @@ GEMINI_API_KEYS=key1,key2.....
 
 ### 4. Set Up Database
 
-Run the following commands to initialize the database:
+Apply the checked-in migrations and generate the Prisma Client:
 
 ```sh
-npx prisma migrate dev --name init
+npx prisma migrate deploy
 npx prisma generate
 ```
 
