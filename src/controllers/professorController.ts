@@ -1,9 +1,10 @@
 import { Request, Response } from 'express';
 import { prismaClient } from '../utils/database';
 import { errorJson, successJson } from '../utils/common_funcs';
-import { PROFESSOR_ROLE, STATUS_CODES } from '../utils/consts';
+import { ERROR_CODES, PROFESSOR_ROLE, STATUS_CODES } from '../utils/consts';
 import { LectureCreateDTO } from '../models/professor_req_body';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
+import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 
 /**
  * GET /professor/subjects?professor_id=...
@@ -18,7 +19,12 @@ export async function getProfessorSubjects(
     if (!professorId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Professor ID is required', null));
+        .json(
+          errorJson(
+            'professor_id query parameter is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -35,8 +41,13 @@ export async function getProfessorSubjects(
       .json(successJson('Subjects fetched successfully', subjects));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch professor subjects',
+          ERROR_CODES.SUBJECT_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -53,7 +64,12 @@ export async function getProfessorLectures(
     if (!professorId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Professor ID is required', null));
+        .json(
+          errorJson(
+            'professor_id query parameter is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -67,14 +83,19 @@ export async function getProfessorLectures(
   } catch (error) {
     // console.error('Error fetching lectures:', error);
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch professor lectures',
+          ERROR_CODES.LECTURE_FETCH_FAILED
+        )
+      );
   }
 }
 
 // get lectures for the given batch_id
 export async function getBatchLectures(
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   batchId: string
 ): Promise<void> {
@@ -82,8 +103,34 @@ export async function getBatchLectures(
     if (!batchId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Batch ID is required', null));
+        .json(
+          errorJson(
+            'batch_id query parameter is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
+    }
+
+    if (req.user?.role_name === PROFESSOR_ROLE) {
+      const assignment = await prismaClient.batchProfessor.findFirst({
+        where: {
+          batch_id: batchId,
+          professor_id: req.user.user_id,
+        },
+        select: { batch_id: true },
+      });
+      if (!assignment) {
+        res
+          .status(STATUS_CODES.FORBIDDEN_REQUEST)
+          .json(
+            errorJson(
+              'Forbidden: professor is not assigned to this batch',
+              ERROR_CODES.BATCH_NOT_ASSIGNED
+            )
+          );
+        return;
+      }
     }
 
     const batchLectures = await prismaClient.batch.findMany({
@@ -109,8 +156,13 @@ export async function getBatchLectures(
   } catch (error) {
     // console.error('Error fetching lectures:', error);
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch batch lectures',
+          ERROR_CODES.LECTURE_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -136,7 +188,7 @@ export async function createProfessorLectures(
         .json(
           errorJson(
             'Missing required fields: professor_id, batch_id, lecture_mode',
-            null
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
           )
         );
       return;
@@ -151,7 +203,12 @@ export async function createProfessorLectures(
       if (!callerUserId || lectureData.professor_id !== callerUserId) {
         res
           .status(STATUS_CODES.FORBIDDEN_REQUEST)
-          .json(errorJson('Forbidden: cannot create lecture for others', null));
+          .json(
+            errorJson(
+              'Forbidden: cannot create lecture for others',
+              ERROR_CODES.LECTURE_OWNERSHIP_DENIED
+            )
+          );
         return;
       }
 
@@ -169,7 +226,7 @@ export async function createProfessorLectures(
           .json(
             errorJson(
               'Forbidden: professor is not assigned to this batch',
-              null
+              ERROR_CODES.BATCH_NOT_ASSIGNED
             )
           );
         return;
@@ -202,7 +259,9 @@ export async function createProfessorLectures(
     console.log(error);
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(
+        errorJson('Failed to create lecture', ERROR_CODES.LECTURE_CREATE_FAILED)
+      );
   }
 }
 
@@ -220,7 +279,12 @@ export async function updateProfessorLectures(
     if (!updatedLecture.id) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Lecture ID is required', null));
+        .json(
+          errorJson(
+            'Lecture ID (id) is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -236,7 +300,12 @@ export async function updateProfessorLectures(
     if (attendanceToggle === null) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('attendance_toggle must be true or false', null));
+        .json(
+          errorJson(
+            'attendance_toggle must be true or false',
+            ERROR_CODES.INVALID_INPUT
+          )
+        );
       return;
     }
 
@@ -248,7 +317,7 @@ export async function updateProfessorLectures(
     if (!lecture) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Lecture not found', null));
+        .json(errorJson('Lecture not found', ERROR_CODES.LECTURE_NOT_FOUND));
       return;
     }
 
@@ -260,7 +329,12 @@ export async function updateProfessorLectures(
       if (!callerUserId || lecture.professor_id !== callerUserId) {
         res
           .status(STATUS_CODES.FORBIDDEN_REQUEST)
-          .json(errorJson('Forbidden: lecture does not belong to you', null));
+          .json(
+            errorJson(
+              'Forbidden: lecture does not belong to you',
+              ERROR_CODES.LECTURE_OWNERSHIP_DENIED
+            )
+          );
         return;
       }
     }
@@ -286,11 +360,11 @@ export async function updateProfessorLectures(
       .status(STATUS_CODES.UPDATE_SUCCESS)
       .json(successJson('Lecture updated successfully', updated.id));
   } catch (error) {
-    // const message =
-    //   error instanceof Error ? error.message : 'Internal Server Error';
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Internal server error', null));
+      .json(
+        errorJson('Failed to update lecture', ERROR_CODES.LECTURE_UPDATE_FAILED)
+      );
   }
 }
 
@@ -307,7 +381,12 @@ export async function deleteProfessorLectures(
     if (!lectureId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Lecture ID is required', null));
+        .json(
+          errorJson(
+            'lecture_id path parameter is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -317,8 +396,19 @@ export async function deleteProfessorLectures(
       .status(STATUS_CODES.DELETE_SUCCESS)
       .json(successJson('Lecture deleted successfully', 1));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Lecture not found', ERROR_CODES.LECTURE_NOT_FOUND));
+      return;
+    }
     res
       .status(STATUS_CODES.DELETE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(
+        errorJson('Failed to delete lecture', ERROR_CODES.LECTURE_DELETE_FAILED)
+      );
   }
 }

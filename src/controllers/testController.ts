@@ -1,16 +1,68 @@
 import { Request, Response } from 'express';
 import { errorJson, successJson } from '../utils/common_funcs';
-import { STATUS_CODES, STUDENT_ROLE } from '../utils/consts';
+import {
+  ERROR_CODES,
+  PROFESSOR_ROLE,
+  STATUS_CODES,
+  STUDENT_ROLE,
+} from '../utils/consts';
 import { prismaClient } from '../utils/database';
 import { TestRequestBody, TestStatus } from '../models/test_req_body';
 import { Question } from '../models/testQuestion_req_body';
 import { TestSubmissionReqBody } from '../models/test_submission_req_body';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import redisClient from '../utils/redisClient';
+import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
+
+async function ensureProfessorOwnsTest(
+  req: AuthenticatedRequest,
+  res: Response,
+  testId: string
+): Promise<boolean> {
+  if (req.user?.role_name !== PROFESSOR_ROLE) return true;
+
+  const test = await prismaClient.test.findUnique({
+    where: { id: testId },
+    select: { user_id: true },
+  });
+  if (!test) {
+    res
+      .status(STATUS_CODES.SELECT_FAILURE)
+      .json(errorJson('Test not found', ERROR_CODES.TEST_NOT_FOUND));
+    return false;
+  }
+  if (test.user_id !== req.user.user_id) {
+    res
+      .status(STATUS_CODES.FORBIDDEN_REQUEST)
+      .json(errorJson('Forbidden: test does not belong to you', ERROR_CODES.FORBIDDEN));
+    return false;
+  }
+  return true;
+}
+
+async function ensureProfessorOwnsQuestion(
+  req: AuthenticatedRequest,
+  res: Response,
+  questionId: string
+): Promise<boolean> {
+  if (req.user?.role_name !== PROFESSOR_ROLE) return true;
+
+  const question = await prismaClient.testQuestion.findUnique({
+    where: { id: questionId },
+    select: { test_id: true },
+  });
+  if (!question) {
+    res
+      .status(STATUS_CODES.SELECT_FAILURE)
+      .json(errorJson('Question not found', ERROR_CODES.QUESTION_NOT_FOUND));
+    return false;
+  }
+  return ensureProfessorOwnsTest(req, res, question.test_id);
+}
 
 // ====== Tests ======
 export const getTests = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   professor_id: string
 ): Promise<void> => {
@@ -18,7 +70,26 @@ export const getTests = async (
     if (!professor_id) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Professor Id required', null));
+        .json(
+          errorJson(
+            'professor_id query parameter is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
+      return;
+    }
+    if (
+      req.user?.role_name === PROFESSOR_ROLE &&
+      professor_id !== req.user.user_id
+    ) {
+      res
+        .status(STATUS_CODES.FORBIDDEN_REQUEST)
+        .json(
+          errorJson(
+            "Forbidden: you are not allowed to access another professor's tests",
+            ERROR_CODES.FORBIDDEN
+          )
+        );
       return;
     }
 
@@ -29,7 +100,12 @@ export const getTests = async (
     if (tests.length === 0) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('No Test found related to the professor_id', null));
+        .json(
+          errorJson(
+            'No tests found for the given professor_id',
+            ERROR_CODES.TEST_NOT_FOUND
+          )
+        );
       return;
     }
 
@@ -38,24 +114,27 @@ export const getTests = async (
       .json(successJson('Test fetched Succesfully!', tests));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(errorJson('Failed to fetch tests', ERROR_CODES.TEST_FETCH_FAILED));
   }
 };
 
 export const getTestStatus = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   test_id: string
 ): Promise<void> => {
   if (!test_id) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Test Id required', null));
+      .json(
+        errorJson('test_id is required', ERROR_CODES.MISSING_REQUIRED_FIELDS)
+      );
     return;
   }
 
   try {
+    if (!(await ensureProfessorOwnsTest(req, res, test_id))) return;
     if (redisClient.isReady) {
       const testStatus = await redisClient.get(test_id);
       // const keys = await redisClient.keys("*");
@@ -86,7 +165,7 @@ export const getTestStatus = async (
     if (!test) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Test not found', null));
+        .json(errorJson('Test not found', ERROR_CODES.TEST_NOT_FOUND));
       return;
     }
 
@@ -122,24 +201,34 @@ export const getTestStatus = async (
       .json(successJson('Test Status fetched Succesfully!', test.test_status));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson('Failed to fetch test status', ERROR_CODES.TEST_FETCH_FAILED)
+      );
   }
 };
 
 // Get test using subject_id
 export const getSubjectTests = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   subject_id: string,
   user_id: string
 ): Promise<void> => {
   try {
-    if (!subject_id || !user_id) {
+    if (!subject_id || (!user_id && req.user?.role_name !== STUDENT_ROLE)) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Subject Id and user id required', null));
+        .json(
+          errorJson(
+            'subject_id and user_id query parameters are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
+    }
+    if (req.user?.role_name === STUDENT_ROLE) {
+      user_id = req.user.user_id;
     }
 
     const tests = await prismaClient.test.findMany({
@@ -163,7 +252,12 @@ export const getSubjectTests = async (
     if (tests.length == 0) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('No Test found related to the subject_id', null));
+        .json(
+          errorJson(
+            'No tests found for the given subject_id',
+            ERROR_CODES.TEST_NOT_FOUND
+          )
+        );
       return;
     }
 
@@ -172,8 +266,13 @@ export const getSubjectTests = async (
       .json(successJson('Test fetched Succesfully!', tests));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch subject tests',
+          ERROR_CODES.TEST_FETCH_FAILED
+        )
+      );
   }
 };
 
@@ -188,7 +287,12 @@ export const createTest = async (
     if (!title || !subject_id) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Request Body not complete.', null));
+        .json(
+          errorJson(
+            'title and subject_id are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -197,13 +301,23 @@ export const createTest = async (
     if (start_time && isNaN(startTime.getTime())) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Invalid start_time format.', null));
+        .json(
+          errorJson(
+            'Invalid start_time format',
+            ERROR_CODES.TEST_INVALID_START_TIME
+          )
+        );
       return;
     }
     if (start_time && startTime.getTime() < Date.now()) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Start time cannot be in the past.', null));
+        .json(
+          errorJson(
+            'start_time cannot be in the past',
+            ERROR_CODES.TEST_START_TIME_PAST
+          )
+        );
       return;
     }
 
@@ -223,12 +337,12 @@ export const createTest = async (
   } catch (error) {
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(errorJson('Failed to create test', ERROR_CODES.TEST_CREATE_FAILED));
   }
 };
 
 export const updateTest = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   testId: string
 ): Promise<void> => {
@@ -236,9 +350,12 @@ export const updateTest = async (
     if (!testId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Test Id required', null));
+        .json(
+          errorJson('test_id is required', ERROR_CODES.MISSING_REQUIRED_FIELDS)
+        );
       return;
     }
+    if (!(await ensureProfessorOwnsTest(req, res, testId))) return;
     const reqBody: TestRequestBody = req.body;
     if (
       reqBody.test_status &&
@@ -246,7 +363,12 @@ export const updateTest = async (
     ) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Send valid test_status.', null));
+        .json(
+          errorJson(
+            `Invalid test_status. Must be one of: ${Object.values(TestStatus).join(', ')}`,
+            ERROR_CODES.TEST_INVALID_STATUS
+          )
+        );
       return;
     }
     const start_time = reqBody.start_time;
@@ -255,13 +377,23 @@ export const updateTest = async (
     if (start_time && isNaN(startTime.getTime())) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Invalid start_time format.', null));
+        .json(
+          errorJson(
+            'Invalid start_time format',
+            ERROR_CODES.TEST_INVALID_START_TIME
+          )
+        );
       return;
     }
     if (start_time && startTime.getTime() < Date.now()) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Start time cannot be in the past.', null));
+        .json(
+          errorJson(
+            'start_time cannot be in the past',
+            ERROR_CODES.TEST_START_TIME_PAST
+          )
+        );
       return;
     }
 
@@ -280,14 +412,23 @@ export const updateTest = async (
       .status(STATUS_CODES.UPDATE_SUCCESS)
       .json(successJson('Test Updated Succesfully!', 1));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Test not found', ERROR_CODES.TEST_NOT_FOUND));
+      return;
+    }
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(errorJson('Failed to update test', ERROR_CODES.TEST_UPDATE_FAILED));
   }
 };
 
 export const startTest = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   testId: string
 ): Promise<void> => {
@@ -295,9 +436,12 @@ export const startTest = async (
     if (!testId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Test Id required', null));
+        .json(
+          errorJson('test_id is required', ERROR_CODES.MISSING_REQUIRED_FIELDS)
+        );
       return;
     }
+    if (!(await ensureProfessorOwnsTest(req, res, testId))) return;
 
     const test = await prismaClient.test.update({
       where: { id: testId },
@@ -328,14 +472,23 @@ export const startTest = async (
       .status(STATUS_CODES.UPDATE_SUCCESS)
       .json(successJson('Test Started Succesfully!', 1));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Test not found', ERROR_CODES.TEST_NOT_FOUND));
+      return;
+    }
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(errorJson('Failed to start test', ERROR_CODES.TEST_UPDATE_FAILED));
   }
 };
 
 export const endTest = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   testId: string
 ): Promise<void> => {
@@ -343,9 +496,12 @@ export const endTest = async (
     if (!testId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Test Id required', null));
+        .json(
+          errorJson('test_id is required', ERROR_CODES.MISSING_REQUIRED_FIELDS)
+        );
       return;
     }
+    if (!(await ensureProfessorOwnsTest(req, res, testId))) return;
     await prismaClient.test.update({
       where: { id: testId },
       data: { test_status: TestStatus.Completed },
@@ -355,14 +511,23 @@ export const endTest = async (
       .status(STATUS_CODES.UPDATE_SUCCESS)
       .json(successJson('Test Ended Succesfully!', 1));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Test not found', ERROR_CODES.TEST_NOT_FOUND));
+      return;
+    }
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(errorJson('Failed to end test', ERROR_CODES.TEST_UPDATE_FAILED));
   }
 };
 
 export const deleteTest = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   testId: string
 ): Promise<void> => {
@@ -370,24 +535,36 @@ export const deleteTest = async (
     if (!testId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Test Id required', null));
+        .json(
+          errorJson('test_id is required', ERROR_CODES.MISSING_REQUIRED_FIELDS)
+        );
       return;
     }
+    if (!(await ensureProfessorOwnsTest(req, res, testId))) return;
     await prismaClient.test.delete({ where: { id: testId } });
 
     res
       .status(STATUS_CODES.DELETE_SUCCESS)
       .json(successJson('Test Deleted Succesfully!', 1));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Test not found', ERROR_CODES.TEST_NOT_FOUND));
+      return;
+    }
     res
       .status(STATUS_CODES.DELETE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(errorJson('Failed to delete test', ERROR_CODES.TEST_DELETE_FAILED));
   }
 };
 
 // ====== Questions ======
 export const getQuestions = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   testId: string
 ): Promise<void> => {
@@ -395,9 +572,12 @@ export const getQuestions = async (
     if (!testId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Test Id required', null));
+        .json(
+          errorJson('test_id is required', ERROR_CODES.MISSING_REQUIRED_FIELDS)
+        );
       return;
     }
+    if (!(await ensureProfessorOwnsTest(req, res, testId))) return;
 
     let questionOptions = await prismaClient.testQuestion.findMany({
       where: { test_id: testId },
@@ -417,7 +597,12 @@ export const getQuestions = async (
     if (!questionOptions || questionOptions.length === 0) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Question Not found', null));
+        .json(
+          errorJson(
+            'No questions found for the given test_id',
+            ERROR_CODES.QUESTION_NOT_FOUND
+          )
+        );
       return;
     }
     // console.log(questionOptions, testId);
@@ -435,22 +620,69 @@ export const getQuestions = async (
       .json(successJson('Quesion and Options fetched Succesfully!', payload));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch test questions',
+          ERROR_CODES.QUESTION_FETCH_FAILED
+        )
+      );
   }
 };
 
 export const createQuestion = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response
 ): Promise<void> => {
   try {
     const reqBody: Question = req.body;
+    if (
+      !reqBody ||
+      typeof reqBody !== 'object' ||
+      typeof reqBody.test_id !== 'string' ||
+      !reqBody.test_id ||
+      typeof reqBody.question_text !== 'string' ||
+      !Array.isArray(reqBody.options)
+    ) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'test_id, question_text, and options array are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
+      return;
+    }
+    if (
+      !reqBody.options.every(
+        (option) =>
+          option &&
+          typeof option.option_text === 'string' &&
+          typeof option.is_correct === 'boolean'
+      )
+    ) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'options must contain option_text and boolean is_correct',
+            ERROR_CODES.INVALID_INPUT
+          )
+        );
+      return;
+    }
+    if (!(await ensureProfessorOwnsTest(req, res, reqBody.test_id))) return;
     const marks = parseInt(reqBody.question_marks);
     if (isNaN(marks)) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Question Marks should be a Number', null));
+        .json(
+          errorJson(
+            'question_marks must be a valid number',
+            ERROR_CODES.INVALID_INPUT
+          )
+        );
       return;
     }
 
@@ -487,23 +719,56 @@ export const createQuestion = async (
   } catch (error) {
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(
+        errorJson(
+          'Failed to create question',
+          ERROR_CODES.QUESTION_CREATE_FAILED
+        )
+      );
   }
 };
 
 export const updateQuestion = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   questionId: string
 ): Promise<void> => {
   if (!questionId) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Question Id required', null));
+      .json(
+        errorJson(
+          'question_id is required',
+          ERROR_CODES.MISSING_REQUIRED_FIELDS
+        )
+      );
     return;
   }
   try {
+    if (!(await ensureProfessorOwnsQuestion(req, res, questionId))) return;
     const reqBody: Question = req.body;
+    if (
+      !reqBody ||
+      typeof reqBody !== 'object' ||
+      (reqBody.options !== undefined &&
+        (!Array.isArray(reqBody.options) ||
+          !reqBody.options.every(
+            (option) =>
+              option &&
+              typeof option.option_text === 'string' &&
+              typeof option.is_correct === 'boolean'
+          )))
+    ) {
+      res
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'options must be an array of valid option objects',
+            ERROR_CODES.INVALID_INPUT
+          )
+        );
+      return;
+    }
 
     let marks: number | undefined = undefined;
     if (reqBody.question_marks) {
@@ -511,7 +776,12 @@ export const updateQuestion = async (
       if (isNaN(marks)) {
         res
           .status(STATUS_CODES.BAD_REQUEST)
-          .json(errorJson('Question Marks should be a Number', null));
+          .json(
+            errorJson(
+              'question_marks must be a valid number',
+              ERROR_CODES.INVALID_INPUT
+            )
+          );
         return;
       }
     }
@@ -547,24 +817,44 @@ export const updateQuestion = async (
       .status(STATUS_CODES.UPDATE_SUCCESS)
       .json(successJson('Question updated successfully!', 1));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Question not found', ERROR_CODES.QUESTION_NOT_FOUND));
+      return;
+    }
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(
+        errorJson(
+          'Failed to update question',
+          ERROR_CODES.QUESTION_UPDATE_FAILED
+        )
+      );
   }
 };
 
 export const deleteQuestion = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   questionId: string
 ): Promise<void> => {
   if (!questionId) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Question Id required', null));
+      .json(
+        errorJson(
+          'question_id is required',
+          ERROR_CODES.MISSING_REQUIRED_FIELDS
+        )
+      );
     return;
   }
   try {
+    if (!(await ensureProfessorOwnsQuestion(req, res, questionId))) return;
     // questionOptions will be deleted via onDetele:Cascade
     await prismaClient.testQuestion.delete({ where: { id: questionId } });
 
@@ -574,15 +864,29 @@ export const deleteQuestion = async (
         successJson('Question and Related options deleted Succesfully!', null)
       );
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Question not found', ERROR_CODES.QUESTION_NOT_FOUND));
+      return;
+    }
     res
       .status(STATUS_CODES.DELETE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(
+        errorJson(
+          'Failed to delete question',
+          ERROR_CODES.QUESTION_DELETE_FAILED
+        )
+      );
   }
 };
 
 // ====== Submissions ======
 export const getSubmissions = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   testId: string
 ): Promise<void> => {
@@ -590,9 +894,15 @@ export const getSubmissions = async (
     if (!testId) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Test Id required in URL params', null));
+        .json(
+          errorJson(
+            'test_id is required in URL params',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
+    if (!(await ensureProfessorOwnsTest(req, res, testId))) return;
 
     const testSubmissions = await prismaClient.testSubmission.findMany({
       where: { test_id: testId },
@@ -611,13 +921,18 @@ export const getSubmissions = async (
       .json(successJson('Test Submission Found Succesfully!', testSubmissions));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch test submissions',
+          ERROR_CODES.SUBMISSION_FETCH_FAILED
+        )
+      );
   }
 };
 
 export const saveStudentSubmissions = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   testSubmissionReqBody: TestSubmissionReqBody
 ): Promise<void> => {
@@ -626,7 +941,26 @@ export const saveStudentSubmissions = async (
     if (!test_id || !user_id || !Array.isArray(answer)) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Invalid request body', null));
+        .json(
+          errorJson(
+            'test_id, user_id, and answer array are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
+      return;
+    }
+    if (
+      req.user?.role_name === STUDENT_ROLE &&
+      req.user.user_id !== user_id
+    ) {
+      res
+        .status(STATUS_CODES.FORBIDDEN_REQUEST)
+        .json(
+          errorJson(
+            'Forbidden: Students can only save their own submissions',
+            ERROR_CODES.FORBIDDEN
+          )
+        );
       return;
     }
     // take test_id, user_id from frontend
@@ -651,15 +985,25 @@ export const saveStudentSubmissions = async (
 
     if (!test) {
       res
-        .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Test with given test_id does not exist.', null));
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(
+          errorJson(
+            'Test not found for the given test_id',
+            ERROR_CODES.TEST_NOT_FOUND
+          )
+        );
       return;
     }
     // WARN: below condition should never occur logically
     if (!test.test_timestamp) {
       res
-        .status(STATUS_CODES.UPDATE_FAILURE)
-        .json(errorJson('The test_timestamp is missing.', null));
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson(
+            'Test start timestamp is missing',
+            ERROR_CODES.TEST_TIMESTAMP_MISSING
+          )
+        );
       return;
     }
     const now = Date.now();
@@ -667,28 +1011,39 @@ export const saveStudentSubmissions = async (
     const endTime = startTime + test.total_time * 60 * 1000;
     if (startTime > now) {
       res
-        .status(STATUS_CODES.UPDATE_FAILURE)
-        .json(errorJson('Test has not started yet.', null));
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson('Test has not started yet', ERROR_CODES.TEST_NOT_STARTED)
+        );
       return;
     }
     if (endTime < now) {
       res
-        .status(STATUS_CODES.UPDATE_FAILURE)
-        .json(errorJson('Test is ended, time is over.', null));
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson('Test has ended; time is over', ERROR_CODES.TEST_TIME_OVER)
+        );
       return;
     }
     if (test.test_status !== TestStatus.InProgress) {
       res
-        .status(STATUS_CODES.UPDATE_FAILURE)
-        .json(errorJson('Test is not in progress.', null));
+        .status(STATUS_CODES.BAD_REQUEST)
+        .json(
+          errorJson('Test is not in progress', ERROR_CODES.TEST_NOT_IN_PROGRESS)
+        );
       return;
     }
 
     // technically this should never occur replace with logger when implementing logs
     if (test.testSubmissions.length > 1) {
       res
-        .status(STATUS_CODES.UPDATE_FAILURE)
-        .json(errorJson('User cannot have multiple testSubmission.', null));
+        .status(STATUS_CODES.CONFLICT)
+        .json(
+          errorJson(
+            'Multiple submissions found for this user and test',
+            ERROR_CODES.DUPLICATE_SUBMISSION
+          )
+        );
       return;
     }
 
@@ -707,8 +1062,13 @@ export const saveStudentSubmissions = async (
 
       if (testSubmission.is_submitted) {
         res
-          .status(STATUS_CODES.UPDATE_FAILURE)
-          .json(errorJson('Submission is already finalized.', null));
+          .status(STATUS_CODES.CONFLICT)
+          .json(
+            errorJson(
+              'Submission has already been finalized',
+              ERROR_CODES.SUBMISSION_ALREADY_FINALIZED
+            )
+          );
         return;
       }
     }
@@ -743,25 +1103,36 @@ export const saveStudentSubmissions = async (
   } catch (error) {
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(
+        errorJson(
+          'Failed to save test submission',
+          ERROR_CODES.SUBMISSION_SAVE_FAILED
+        )
+      );
   }
 };
 
 export const endTestSubmission = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   test_submission_id: string
 ): Promise<void> => {
   if (!test_submission_id) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('Test Submission Id required.', null));
+      .json(
+        errorJson(
+          'test_submission_id is required',
+          ERROR_CODES.MISSING_REQUIRED_FIELDS
+        )
+      );
     return;
   }
   try {
     const testSubmission = await prismaClient.testSubmission.findFirst({
       where: { id: test_submission_id },
       select: {
+        user_id: true,
         answers: {
           select: { selected_option_id: true, question_id: true },
         },
@@ -784,7 +1155,26 @@ export const endTestSubmission = async (
     if (!testSubmission) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('No submission of the student found.', null));
+        .json(
+          errorJson(
+            'Test submission not found',
+            ERROR_CODES.SUBMISSION_NOT_FOUND
+          )
+        );
+      return;
+    }
+    if (
+      req.user?.role_name === STUDENT_ROLE &&
+      testSubmission.user_id !== req.user.user_id
+    ) {
+      res
+        .status(STATUS_CODES.FORBIDDEN_REQUEST)
+        .json(
+          errorJson(
+            'Forbidden: Students can only submit their own submissions',
+            ERROR_CODES.FORBIDDEN
+          )
+        );
       return;
     }
 
@@ -834,7 +1224,12 @@ export const endTestSubmission = async (
   } catch (error) {
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .json(
+        errorJson(
+          'Failed to finalize test submission',
+          ERROR_CODES.SUBMISSION_SUBMIT_FAILED
+        )
+      );
   }
 };
 
@@ -848,7 +1243,12 @@ export const getUserScore = async (
     if (!test_submission_id) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Test Submission Id required in URL params', null));
+        .json(
+          errorJson(
+            'test_submission_id query parameter is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
     const user = req.user!;
@@ -857,21 +1257,34 @@ export const getUserScore = async (
     if (role === STUDENT_ROLE) {
       if (!studentId || studentId !== user.user_id) {
         res
-          .status(STATUS_CODES.BAD_REQUEST)
-          .json(errorJson('Students can only view their own scores.', null));
+          .status(STATUS_CODES.FORBIDDEN_REQUEST)
+          .json(
+            errorJson(
+              'Forbidden: Students can only view their own scores',
+              ERROR_CODES.FORBIDDEN
+            )
+          );
         return;
       }
     }
 
-    const testSubmission = await prismaClient.testSubmission.findUnique({
-      where: { id: test_submission_id },
+    const testSubmission = await prismaClient.testSubmission.findFirst({
+      where: {
+        id: test_submission_id,
+        ...(role === STUDENT_ROLE && { user_id: user.user_id }),
+      },
       select: { score: true },
     });
 
     if (!testSubmission) {
       res
-        .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Test submission not found.', null));
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(
+          errorJson(
+            'Test submission not found',
+            ERROR_CODES.SUBMISSION_NOT_FOUND
+          )
+        );
       return;
     }
 
@@ -880,8 +1293,13 @@ export const getUserScore = async (
       .json(successJson('Score calculated Succesfully!', testSubmission.score));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Internal Server Error', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch user score',
+          ERROR_CODES.SUBMISSION_FETCH_FAILED
+        )
+      );
   }
 };
 

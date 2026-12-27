@@ -9,7 +9,11 @@ import {
   getStudentSubjects,
   createStudentSubjectStudentPackages,
 } from '../controllers/subjectController';
-import { authMiddleware, authorizeRoles } from '../middlewares/authMiddleware';
+import {
+  AuthenticatedRequest,
+  authMiddleware,
+  authorizeRoles,
+} from '../middlewares/authMiddleware';
 import { ADMIN_ROLE, STUDENT_ROLE } from '../utils/consts';
 
 const router = express.Router();
@@ -139,7 +143,7 @@ router.get(
   '/student-subjects/:student_id',
   authMiddleware,
   authorizeRoles([ADMIN_ROLE, STUDENT_ROLE]),
-  async (req: Request, res: Response): Promise<void> => {
+  async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     return getStudentSubjects(req, res);
   }
 );
@@ -214,7 +218,7 @@ router.put(
 router.delete(
   '/subjects/:subject_id',
   authMiddleware,
-  authorizeRoles(),
+  authorizeRoles([ADMIN_ROLE]),
   async (req: Request, res: Response): Promise<void> => {
     return deleteSubject(req, res);
   }

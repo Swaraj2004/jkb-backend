@@ -1,13 +1,21 @@
 import { Request, Response } from 'express';
 import { errorJson, successJson } from '../utils/common_funcs';
 import { prismaClient } from '../utils/database';
-import { STATUS_CODES } from '../utils/consts';
+import {
+  ERROR_CODES,
+  STATUS_CODES,
+  STUDENT_ROLE,
+} from '../utils/consts';
 import {
   StudentSubjectPackageBody,
   SubjectRequestBody,
 } from '../models/subject_req_body';
-import { Decimal } from '@prisma/client/runtime/library';
+import {
+  Decimal,
+  PrismaClientKnownRequestError,
+} from '@prisma/client/runtime/library';
 import { getTotalAmout } from './studentDetailsController';
+import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 
 // Get all subjects
 export async function getSubjects(req: Request, res: Response): Promise<void> {
@@ -28,8 +36,10 @@ export async function getSubjects(req: Request, res: Response): Promise<void> {
       .json(successJson('Subjects fetched successfully', subjects));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Failed to fetch subjects', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson('Failed to fetch subjects', ERROR_CODES.SUBJECT_FETCH_FAILED)
+      );
   }
 }
 
@@ -57,7 +67,7 @@ export async function getSubjectById(
     if (!subject) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(errorJson('Subject not found', null));
+        .json(errorJson('Subject not found', ERROR_CODES.SUBJECT_NOT_FOUND));
       return;
     }
 
@@ -66,8 +76,10 @@ export async function getSubjectById(
       .json(successJson('Subject fetched successfully', subject));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Failed to fetch subject', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson('Failed to fetch subject', ERROR_CODES.SUBJECT_FETCH_FAILED)
+      );
   }
 }
 
@@ -81,7 +93,12 @@ export async function createStudentSubjectStudentPackages(
     if (!Array.isArray(reqBody) || reqBody.length === 0) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Request body must be a non-empty array', null));
+        .json(
+          errorJson(
+            'Request body must be a non-empty array',
+            ERROR_CODES.INVALID_INPUT
+          )
+        );
       return;
     }
 
@@ -106,11 +123,11 @@ export async function createStudentSubjectStudentPackages(
 
       if (!studentDetail) {
         res
-          .status(STATUS_CODES.BAD_REQUEST)
+          .status(STATUS_CODES.SELECT_FAILURE)
           .json(
             errorJson(
-              'Student Detail with given student_id does not exist!',
-              null
+              'Student detail not found for the given student_id',
+              ERROR_CODES.STUDENT_NOT_FOUND
             )
           );
         return;
@@ -120,9 +137,12 @@ export async function createStudentSubjectStudentPackages(
       // TODO: ask sir about what to do
       if (studentDetail.fees?.[0]?.payments?.length > 0) {
         res
-          .status(STATUS_CODES.UPDATE_FAILURE)
+          .status(STATUS_CODES.CONFLICT)
           .json(
-            errorJson('Student has a payment related to it in this year.', null)
+            errorJson(
+              'Cannot update subjects or packages because payments already exist for this student in this year',
+              ERROR_CODES.ENROLLMENT_LOCKED_BY_PAYMENT
+            )
           );
         return;
       }
@@ -211,10 +231,14 @@ export async function createStudentSubjectStudentPackages(
       .status(STATUS_CODES.CREATE_SUCCESS)
       .json(successJson('Student Subject & Packages created successfully!', 1));
   } catch (error) {
-    // console.error(error);
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Failed to create Student Subject & Packages', null));
+      .json(
+        errorJson(
+          'Failed to update student subjects and packages',
+          ERROR_CODES.ENROLLMENT_UPDATE_FAILED
+        )
+      );
   }
 }
 
@@ -226,10 +250,19 @@ export async function createSubject(
   try {
     const reqBody: SubjectRequestBody = req.body; // professor_id
 
-    if (!reqBody.name || !reqBody.subject_fees) {
+    if (
+      !reqBody.name ||
+      reqBody.subject_fees === undefined ||
+      !Array.isArray(reqBody.professor_user_ids)
+    ) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Name and Subject Fees are required', null));
+        .json(
+          errorJson(
+            'name, subject_fees, and professor_user_ids are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -264,7 +297,9 @@ export async function createSubject(
   } catch (error) {
     res
       .status(STATUS_CODES.CREATE_FAILURE)
-      .json(errorJson('Failed to create subject', null));
+      .json(
+        errorJson('Failed to create subject', ERROR_CODES.SUBJECT_CREATE_FAILED)
+      );
   }
 }
 
@@ -278,10 +313,20 @@ export async function updateSubject(
     const subjectReqBody: SubjectRequestBody = rest;
     // console.log(subjectReqBody, '\t', id);
 
-    if (!id || !subjectReqBody.name || !subjectReqBody.subject_fees) {
+    if (
+      !id ||
+      !subjectReqBody.name ||
+      subjectReqBody.subject_fees === undefined ||
+      !Array.isArray(subjectReqBody.professor_user_ids)
+    ) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('ID, Name, and Subject Fees are required', null));
+        .json(
+          errorJson(
+            'id, name, subject_fees, and professor_user_ids are required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
 
@@ -296,7 +341,7 @@ export async function updateSubject(
     if (!updatedSubject) {
       res
         .status(STATUS_CODES.SELECT_FAILURE)
-        .json(successJson('Subject Not Found', null));
+        .json(errorJson('Subject not found', ERROR_CODES.SUBJECT_NOT_FOUND));
       return;
     }
 
@@ -320,9 +365,20 @@ export async function updateSubject(
       .status(STATUS_CODES.UPDATE_SUCCESS)
       .json(successJson('Subject updated successfully', 1));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Subject not found', ERROR_CODES.SUBJECT_NOT_FOUND));
+      return;
+    }
     res
       .status(STATUS_CODES.UPDATE_FAILURE)
-      .json(errorJson('Failed to update subject', null));
+      .json(
+        errorJson('Failed to update subject', ERROR_CODES.SUBJECT_UPDATE_FAILED)
+      );
   }
 }
 
@@ -339,9 +395,20 @@ export async function deleteSubject(
       .status(STATUS_CODES.DELETE_SUCCESS)
       .json(successJson('Subject deleted successfully', 1));
   } catch (error) {
+    if (
+      error instanceof PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      res
+        .status(STATUS_CODES.SELECT_FAILURE)
+        .json(errorJson('Subject not found', ERROR_CODES.SUBJECT_NOT_FOUND));
+      return;
+    }
     res
       .status(STATUS_CODES.DELETE_FAILURE)
-      .json(errorJson('Failed to delete subject', null));
+      .json(
+        errorJson('Failed to delete subject', ERROR_CODES.SUBJECT_DELETE_FAILED)
+      );
   }
 }
 
@@ -355,7 +422,12 @@ export async function getSubjectUsers(
     if (!subject_id) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('Subject Id is absent', null));
+        .json(
+          errorJson(
+            'subject_id query parameter is required',
+            ERROR_CODES.MISSING_REQUIRED_FIELDS
+          )
+        );
       return;
     }
     if (!year) {
@@ -419,7 +491,9 @@ export async function getSubjectUsers(
     if (isNaN(numericYear)) {
       res
         .status(STATUS_CODES.BAD_REQUEST)
-        .json(errorJson('year must be a valid number', null));
+        .json(
+          errorJson('year must be a valid number', ERROR_CODES.INVALID_YEAR)
+        );
       return;
     }
     const subjectUsers = await prismaClient.user.findMany({
@@ -488,8 +562,13 @@ export async function getSubjectUsers(
       .json(successJson('Subject users fetched successfully', subjectUsers));
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Failed to fetch subject users', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch subject users',
+          ERROR_CODES.SUBJECT_FETCH_FAILED
+        )
+      );
   }
 }
 
@@ -537,11 +616,29 @@ export async function getSubjectUsers(
 
 // Get subjects for student_id
 export async function getStudentSubjects(
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response
 ): Promise<void> {
   try {
-    const { student_id } = req.params;
+    let studentId = req.params.student_id;
+    if (req.user?.role_name === STUDENT_ROLE) {
+      const studentDetail = await prismaClient.studentDetail.findUnique({
+        where: { user_id: req.user.user_id },
+        select: { id: true },
+      });
+      if (!studentDetail) {
+        res
+          .status(STATUS_CODES.SELECT_FAILURE)
+          .json(
+            errorJson(
+              'Student record not found',
+              ERROR_CODES.STUDENT_NOT_FOUND
+            )
+          );
+        return;
+      }
+      studentId = studentDetail.id;
+    }
 
     const studentSubjects = await prismaClient.subject.findMany({
       // where: { student_id: student_id },
@@ -549,7 +646,7 @@ export async function getStudentSubjects(
       where: {
         studentSubjects: {
           some: {
-            student_id: student_id,
+            student_id: studentId,
           },
         },
       },
@@ -562,7 +659,12 @@ export async function getStudentSubjects(
       );
   } catch (error) {
     res
-      .status(STATUS_CODES.SELECT_FAILURE)
-      .json(errorJson('Failed to fetch student subjects', null));
+      .status(STATUS_CODES.INTERNAL_SERVER_ERROR)
+      .json(
+        errorJson(
+          'Failed to fetch student subjects',
+          ERROR_CODES.SUBJECT_FETCH_FAILED
+        )
+      );
   }
 }

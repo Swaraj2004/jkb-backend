@@ -2,6 +2,7 @@ import express, { Request, Response } from 'express';
 import {
   createProfessorLectures,
   deleteProfessorLectures,
+  getBatchLectures,
   getProfessorLectures,
   getProfessorSubjects,
   updateProfessorLectures,
@@ -19,6 +20,7 @@ import {
 } from '../middlewares/authMiddleware';
 import {
   ADMIN_ROLE,
+  ERROR_CODES,
   PROFESSOR_ROLE,
   STATUS_CODES,
   STUDENT_ROLE,
@@ -55,7 +57,9 @@ router.get(
   '/subjects',
   authMiddleware,
   authorizeRoles([ADMIN_ROLE, PROFESSOR_ROLE]),
-  (req: Request, res: Response): Promise<void> => {
+  (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    const professorId = req.query.professor_id as string | undefined;
+    if (!isValidProfessorIdQuery(req, res, professorId)) return Promise.resolve();
     return getProfessorSubjects(req, res);
   }
 );
@@ -75,8 +79,9 @@ router.get(
   '/lectures',
   authMiddleware,
   authorizeRoles([ADMIN_ROLE, PROFESSOR_ROLE]),
-  (req: Request, res: Response): Promise<void> => {
-    const professorId = req.query.professor_id as string;
+  (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    const professorId = req.query.professor_id as string | undefined;
+    if (!isValidProfessorIdQuery(req, res, professorId)) return Promise.resolve();
     return getProfessorLectures(req, res, professorId);
   }
 );
@@ -85,9 +90,9 @@ router.get(
   '/batchLectures',
   authMiddleware,
   authorizeRoles([ADMIN_ROLE, PROFESSOR_ROLE]),
-  (req: Request, res: Response): Promise<void> => {
+  (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const batchId = req.query.batch_id as string;
-    return getProfessorLectures(req, res, batchId);
+    return getBatchLectures(req, res, batchId);
   }
 );
 
@@ -173,11 +178,16 @@ function isValidProfessorIdQuery(
   req: AuthenticatedRequest,
   res: Response,
   professorId: string | undefined
-): boolean {
+): professorId is string {
   if (!professorId) {
     res
       .status(STATUS_CODES.BAD_REQUEST)
-      .json(errorJson('professor_id query param is required', null));
+      .json(
+        errorJson(
+          'professor_id query param is required',
+          ERROR_CODES.MISSING_REQUIRED_FIELDS
+        )
+      );
     return false;
   }
 
@@ -187,8 +197,8 @@ function isValidProfessorIdQuery(
       .status(STATUS_CODES.FORBIDDEN_REQUEST)
       .json(
         errorJson(
-          'Forbidden: you are not allowed to access other professors data',
-          null
+          "Forbidden: you are not allowed to access another professor's data",
+          ERROR_CODES.FORBIDDEN
         )
       );
     return false;
